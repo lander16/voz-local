@@ -41,6 +41,8 @@ include(FetchContent)
 # (dot-product, FP16, I8MM, SVE, ...) therefore never leak into code that runs
 # before the device capability check. x86_64 retains the regular linked CPU
 # backend so emulator and desktop-style Android builds stay compact.
+set(GGML_OPENMP OFF CACHE BOOL "Disable OpenMP in favor of persistent ggml_threadpool" FORCE)
+
 if (${ANDROID_ABI} STREQUAL "arm64-v8a")
     set(BUILD_SHARED_LIBS ON CACHE BOOL "Build shared ggml libraries" FORCE)
     set(GGML_BACKEND_DL ON CACHE BOOL "Load ggml backends dynamically" FORCE)
@@ -59,7 +61,9 @@ function(build_library target_name)
     target_compile_definitions(${target_name} PUBLIC GGML_USE_CPU)
     target_compile_definitions(${target_name} PRIVATE WHISPER_VERSION="${WHISPER_VERSION}")
 
-    if (${ANDROID_ABI} STREQUAL "arm64-v8a")
+    set(GGML_OPENMP OFF CACHE BOOL "Disable OpenMP in favor of persistent ggml_threadpool" FORCE)
+
+if (${ANDROID_ABI} STREQUAL "arm64-v8a")
         target_compile_options(${target_name} PRIVATE -march=armv8-a)
     elseif (${target_name} STREQUAL "whisper_vfpv4")
         target_compile_options(${target_name} PRIVATE -mfpu=neon-vfpv4)

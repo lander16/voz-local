@@ -278,6 +278,8 @@ object WhisperCpuConfig {
         val highPerf = topology.highPerfCores.takeIf { it > 0 } ?: available
         return adaptiveThreadCount(available, highPerf)
     }
+
+    fun fastCoreMask(): Long = cpuInfoProvider.getFastCoreMask()
 }
 
 private fun logDebug(msg: String, e: Throwable? = null) {

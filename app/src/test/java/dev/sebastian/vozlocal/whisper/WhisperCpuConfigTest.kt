@@ -423,4 +423,57 @@ class WhisperCpuConfigTest {
         WhisperCpuConfig.resetThreadPriority()
         assertEquals(WhisperCpuConfig.DEFAULT_THREAD_PRIORITY, WhisperCpuConfig.threadPriority)
     }
+
+    @Test
+    fun cpuCapacity_classifiesOryonAndTensorLayoutsAndFastCoreMask() {
+        // Snapdragon Oryon 2+6: capacity ratios >= 0.5 -> all 8 cores are fast, mask 0L
+        val oryon = listOf(700, 700, 700, 700, 700, 700, 1024, 1024)
+        val oryonTopo = DefaultCpuInfoProvider.computeTopologyFromCapacities(oryon)
+        assertEquals(8, oryonTopo.totalCores)
+        assertEquals(0, oryonTopo.efficiencyCores)
+        assertEquals(8, oryonTopo.highPerfCores)
+        assertEquals(0L, DefaultCpuInfoProvider.computeFastCoreMask(oryon))
+
+        // Tensor G3 4+4+1: 4 efficiency (<512), 4 perf (760), 1 prime (1024) -> mask bits 4..8
+        val tensorG3 = listOf(350, 350, 350, 350, 760, 760, 760, 760, 1024)
+        val g3Topo = DefaultCpuInfoProvider.computeTopologyFromCapacities(tensorG3)
+        assertEquals(9, g3Topo.totalCores)
+        assertEquals(4, g3Topo.efficiencyCores)
+        assertEquals(4, g3Topo.performanceCores)
+        assertEquals(1, g3Topo.primeCores)
+        assertEquals(5, g3Topo.highPerfCores)
+        assertEquals(0b111110000L, DefaultCpuInfoProvider.computeFastCoreMask(tensorG3))
+    }
+
+    @Test
+    fun defaultCpuInfoProvider_readsCpuCapacitySysfsAndFallsBackWhenIncomplete() {
+        val tempRoot = kotlin.io.path.createTempDirectory("cpu_sysfs_test").toFile()
+        try {
+            val caps = listOf(350, 350, 350, 350, 760, 760, 760, 760, 1024)
+            caps.forEachIndexed { idx, cap ->
+                val cpuDir = File(tempRoot, "cpu$idx")
+                File(cpuDir, "cpufreq").mkdirs()
+                File(cpuDir, "cpu_capacity").writeText("$cap\n")
+                File(cpuDir, "cpufreq/cpuinfo_max_freq").writeText(
+                    when {
+                        cap < 500 -> "1704000\n"
+                        cap < 900 -> "2367000\n"
+                        else -> "2914000\n"
+                    }
+                )
+            }
+            val provider = DefaultCpuInfoProvider(sysCpuDir = tempRoot)
+            WhisperCpuConfig.cpuInfoProvider = provider
+            assertEquals(caps, provider.getCoreCapacities())
+            assertEquals(0b111110000L, WhisperCpuConfig.fastCoreMask())
+            assertEquals(5, provider.getCpuTopology().highPerfCores)
+
+            // Unrated core falls back to cpufreq and returns 0L mask
+            File(tempRoot, "cpu0/cpu_capacity").delete()
+            assertEquals(0L, WhisperCpuConfig.fastCoreMask())
+            assertEquals(5, provider.getCpuTopology().highPerfCores)
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
 }
