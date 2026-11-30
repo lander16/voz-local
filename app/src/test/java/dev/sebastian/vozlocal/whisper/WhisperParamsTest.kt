@@ -41,9 +41,12 @@ class WhisperParamsTest {
         // Other languages get no default prompt (Whisper auto-prompts).
         assertNull(effectivePrompt("en", null))
         assertNull(effectivePrompt("fr", null))
+        // Bilingual candidate lists must not force Spanish-only priming prompt.
+        assertNull(effectivePrompt("es,en", null))
         // An explicitly-configured prompt always wins.
         assertEquals("custom", effectivePrompt("es", "custom"))
         assertEquals("custom", effectivePrompt("en", "custom"))
+        assertEquals("custom", effectivePrompt("es,en", "custom"))
     }
 
     @Test

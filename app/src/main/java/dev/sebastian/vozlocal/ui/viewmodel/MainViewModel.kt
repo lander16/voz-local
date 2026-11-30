@@ -294,6 +294,7 @@ class MainViewModel(
         val LANGUAGE_OPTIONS = listOf(
             "es" to "🇲🇽 Español",
             "en" to "🇺🇸 English",
+            "es,en" to "🇲🇽/🇺🇸 Español + English (fast)",
             "fr" to "🇫🇷 Français",
             "de" to "🇩🇪 Deutsch",
             "pt" to "🇧🇷 Português",

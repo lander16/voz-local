@@ -91,4 +91,10 @@ class TextPolishEngineTest {
         assertEquals("", engine.polish("", "auto"))
         assertEquals("   ", engine.polish("   ", "auto"))
     }
+
+    @Test
+    fun polish_bilingualCandidateListStripsBothLanguagesAndFixesSpanishAccents() = runTest {
+        assertEquals("Hola mundo.", engine.polish("um eh hola mundo", "es,en"))
+        assertEquals("También canción.", engine.polish("tambien cancion", "es,en"))
+    }
 }

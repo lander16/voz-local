@@ -41,10 +41,26 @@ class TextPolishEngine {
     private val multiSpaceRegex = Regex("\\s+")
     private val capitalizeAfterSentenceRegex = Regex("([.!?¿¡\\n]\\s*)([a-zñáéíóúàâçèêëîïôùûüäöß])")
 
+    private fun resolveFillers(language: String, table: Map<String, List<String>>): Pair<String, List<String>> {
+        if (!language.contains(',')) {
+            val resolved = if (table.containsKey(language)) language else "auto"
+            return resolved to table.getValue(resolved)
+        }
+        val tokens = language.split(',')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        val combined = tokens.flatMap { code -> table[code].orEmpty() }.distinct()
+        return if (combined.isNotEmpty()) {
+            tokens.joinToString(",") to combined
+        } else {
+            "auto" to table.getValue("auto")
+        }
+    }
+
     private fun fillerRegexesFor(language: String): List<Regex> {
-        val resolved = if (fillersByLang.containsKey(language)) language else "auto"
-        return fillerRegexCache.getOrPut(resolved) {
-            fillersByLang.getValue(resolved).map { filler ->
+        val (key, fillers) = resolveFillers(language, fillersByLang)
+        return fillerRegexCache.getOrPut(key) {
+            fillers.map { filler ->
                 Regex("\\b${Regex.escape(filler)}\\b", RegexOption.IGNORE_CASE)
             }
         }
@@ -61,9 +77,9 @@ class TextPolishEngine {
     )
 
     private fun aggressiveFillerRegexesFor(language: String): List<Regex> {
-        val resolved = if (aggressiveFillersByLang.containsKey(language)) language else "auto"
-        return aggressiveFillerRegexCache.getOrPut(resolved) {
-            aggressiveFillersByLang.getValue(resolved).map { filler ->
+        val (key, fillers) = resolveFillers(language, aggressiveFillersByLang)
+        return aggressiveFillerRegexCache.getOrPut(key) {
+            fillers.map { filler ->
                 Regex("(?<![\\p{L}\\p{N}_])${Regex.escape(filler)}(?![\\p{L}\\p{N}_])", RegexOption.IGNORE_CASE)
             }
         }
@@ -106,7 +122,8 @@ class TextPolishEngine {
         }
 
         // 5.5. Spanish orthography & missing accent restoration
-        if (language == "es" || language == "auto") {
+        val hasSpanish = language == "auto" || language.split(',').any { it.trim() == "es" }
+        if (hasSpanish) {
             result = SpanishOrthographyHelper.fixAccents(result)
         }
 
