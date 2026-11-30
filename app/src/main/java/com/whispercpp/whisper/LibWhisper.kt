@@ -57,7 +57,8 @@ class WhisperContext private constructor(private var ptr: Long) {
                     Process.setThreadPriority(WhisperCpuConfig.threadPriority)
                 }
                 val numThreads = WhisperCpuConfig.threadCountFor(params)
-                Log.d(LOG_TAG, "Selecting $numThreads threads, language=${params.language}")
+                val fastCoreMask = WhisperCpuConfig.fastCoreMask()
+                Log.d(LOG_TAG, "Selecting $numThreads threads (fastMask=0x${fastCoreMask.toString(16)}), language=${params.language}")
 
                 val statusOut = IntArray(1)
                 val text = WhisperLib.fullTranscribeWithParams(
@@ -80,6 +81,7 @@ class WhisperContext private constructor(private var ptr: Long) {
                     params.suppressNst,
                     params.noContext,
                     params.audioCtx,
+                    fastCoreMask,
                     statusOut
                 )
 
@@ -264,6 +266,7 @@ private class WhisperLib {
             suppressNst: Boolean,
             noContext: Boolean,
             audioCtx: Int,
+            fastCoreMask: Long,
             statusOut: IntArray
         ): String?
         external fun prepareAbort(contextPtr: Long): Boolean
