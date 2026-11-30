@@ -56,6 +56,16 @@ extern "C" void vozlocal_get_timing_totals(struct whisper_context * ctx, float *
     values[3] = 1e-3f * ctx->state->t_batchd_us;
     values[4] = 1e-3f * ctx->state->t_prompt_us;
 }
+
+extern "C" void vozlocal_get_state_timing_totals(struct whisper_state * state, float * values) {
+    for (int i = 0; i < 5; ++i) values[i] = 0.0f;
+    if (state == nullptr) return;
+    values[0] = 1e-3f * state->t_sample_us;
+    values[1] = 1e-3f * state->t_encode_us;
+    values[2] = 1e-3f * state->t_decode_us;
+    values[3] = 1e-3f * state->t_batchd_us;
+    values[4] = 1e-3f * state->t_prompt_us;
+}
 ]=])
 
 set(VOZLOCAL_WHISPER_CPP "${CMAKE_CURRENT_BINARY_DIR}/whisper-vozlocal.cpp")

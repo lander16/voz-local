@@ -59,7 +59,8 @@ class WhisperContext private constructor(private var ptr: Long) {
                 val numThreads = WhisperCpuConfig.threadCountFor(params)
                 Log.d(LOG_TAG, "Selecting $numThreads threads, language=${params.language}")
 
-                val status = WhisperLib.fullTranscribeWithParams(
+                val statusOut = IntArray(1)
+                val text = WhisperLib.fullTranscribeWithParams(
                     contextPtr,
                     numThreads,
                     data,
@@ -73,22 +74,21 @@ class WhisperContext private constructor(private var ptr: Long) {
                     params.vadModelPath,
                     params.beamSize,
                     params.noTimestamps,
+                    params.temperature,
                     params.temperatureInc,
+                    params.maxTokens,
+                    params.suppressNst,
                     params.noContext,
-                    params.audioCtx
+                    params.audioCtx,
+                    statusOut
                 )
 
                 currentCoroutineContext().ensureActive()
-                if (status != 0) throw WhisperNativeException(status)
-                val textCount = WhisperLib.getTextSegmentCount(contextPtr)
-                buildString {
-                    for (i in 0 until textCount) {
-                        val segText = WhisperLib.getTextSegment(contextPtr, i).trim()
-                        if (segText.isEmpty()) continue
-                        if (isNotEmpty() && !endsWith(' ')) append(' ')
-                        append(segText)
-                    }
+                val status = statusOut[0]
+                if (status != 0 || text == null) {
+                    throw WhisperNativeException(if (status != 0) status else -1)
                 }
+                text
             }
         } finally {
             cancellationHandler?.dispose()
@@ -258,10 +258,14 @@ private class WhisperLib {
             vadModelPath: String?,
             beamSize: Int,
             noTimestamps: Boolean,
+            temperature: Float,
             temperatureInc: Float,
+            maxTokens: Int,
+            suppressNst: Boolean,
             noContext: Boolean,
-            audioCtx: Int
-        ): Int
+            audioCtx: Int,
+            statusOut: IntArray
+        ): String?
         external fun prepareAbort(contextPtr: Long): Boolean
         external fun requestAbort(contextPtr: Long)
         external fun forgetAbortState(contextPtr: Long)

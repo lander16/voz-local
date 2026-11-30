@@ -1034,8 +1034,8 @@ class DictationRepository(
                 }
                 checkEnvironment()
                 check(engine.loadModel(selected.id))
-                val base = currentWhisperParams().forLiveAudio(samples.size).copy(
-                    modelIdHint = selected.id, language = getLanguage(),
+                val base = currentWhisperParams().forLiveAudio(samples.size, modelId = selected.id).copy(
+                    language = getLanguage(),
                     vadModelPath = vadPathFor(samples.size, sharedFile = false)
                 )
                 val effective = base.copy(initialPrompt = dev.sebastian.vozlocal.whisper.effectivePrompt(
@@ -1164,10 +1164,9 @@ class DictationRepository(
                 audioSamples = activeSamples,
                 language = getLanguage(),
                 params = currentWhisperParams()
-                    .forLiveAudio(activeSamples.size)
+                    .forLiveAudio(activeSamples.size, modelId = modelId)
                     .copy(
-                        vadModelPath = vadPathFor(activeSamples.size, sharedFile = false),
-                        modelIdHint = modelId
+                        vadModelPath = vadPathFor(activeSamples.size, sharedFile = false)
                     )
                 )
           }

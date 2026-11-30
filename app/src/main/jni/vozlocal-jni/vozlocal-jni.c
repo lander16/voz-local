@@ -41,6 +41,8 @@
 struct vozlocal_abort_state {
     struct whisper_context *context;
     atomic_bool requested;
+    float last_timings[5];
+    bool has_state_timings;
     struct vozlocal_abort_state *next;
 };
 
@@ -216,7 +218,9 @@ Java_com_whispercpp_whisper_WhisperLib_00024Companion_warmupContext(
     params.no_timestamps = true;
     params.no_context = true;
     params.audio_ctx = 256;
+    params.greedy.best_of = 1;
     params.max_tokens = 1;
+    params.suppress_nst = true;
     params.temperature_inc = 0.0f;
     params.print_realtime = false;
     params.print_progress = false;
@@ -224,6 +228,9 @@ Java_com_whispercpp_whisper_WhisperLib_00024Companion_warmupContext(
     params.print_special = false;
     struct vozlocal_abort_state *abort_state = abort_state_for_context(context, true);
     if (abort_state == NULL) return JNI_FALSE;
+    pthread_mutex_lock(&abort_states_mutex);
+    abort_state->has_state_timings = false;
+    pthread_mutex_unlock(&abort_states_mutex);
     params.abort_callback = vozlocal_abort_callback;
     params.abort_callback_user_data = abort_state;
     whisper_reset_timings(context);
@@ -353,7 +360,84 @@ Java_com_whispercpp_whisper_WhisperLib_00024Companion_fullTranscribeWithLang(
     (*env)->ReleaseStringUTFChars(env, lang, lang_chars);
 }
 
-JNIEXPORT jint JNICALL
+// Implemented in the generated app-owned C++ translation unit. The upstream
+// public API returns per-call averages allocated with new, not stage totals.
+extern void vozlocal_get_timing_totals(struct whisper_context *context, float *values);
+extern void vozlocal_get_state_timing_totals(struct whisper_state *state, float *values);
+
+static void write_status_out(JNIEnv *env, jintArray status_out, jint status) {
+    if (status_out != NULL) {
+        (*env)->SetIntArrayRegion(env, status_out, 0, 1, &status);
+    }
+}
+
+static bool is_ascii_space(char c) {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+static jstring collect_trimmed_segments_from_state(
+        JNIEnv *env, struct whisper_state *state, jintArray status_out) {
+    const int n_segments = whisper_full_n_segments_from_state(state);
+    size_t cap = 256;
+    size_t len = 0;
+    char *buf = malloc(cap);
+    if (buf == NULL) {
+        LOGE("fullTranscribeWithParams: failed to allocate transcript buffer");
+        write_status_out(env, status_out, -1);
+        return NULL;
+    }
+    buf[0] = '\0';
+
+    for (int i = 0; i < n_segments; ++i) {
+        const char *seg = whisper_full_get_segment_text_from_state(state, i);
+        if (seg == NULL) continue;
+        size_t seg_len = strlen(seg);
+        size_t start = 0;
+        while (start < seg_len && is_ascii_space(seg[start])) ++start;
+        size_t end = seg_len;
+        while (end > start && is_ascii_space(seg[end - 1])) --end;
+        if (end <= start) continue;
+
+        const size_t trimmed_len = end - start;
+        const size_t need_space = (len > 0) ? 1 : 0;
+        const size_t required = len + need_space + trimmed_len + 1;
+        if (required > cap) {
+            size_t next_cap = cap;
+            while (next_cap < required) {
+                if (next_cap > ((size_t) -1) / 2) {
+                    free(buf);
+                    write_status_out(env, status_out, -1);
+                    return NULL;
+                }
+                next_cap *= 2;
+            }
+            char *resized = realloc(buf, next_cap);
+            if (resized == NULL) {
+                free(buf);
+                LOGE("fullTranscribeWithParams: failed to grow transcript buffer");
+                write_status_out(env, status_out, -1);
+                return NULL;
+            }
+            buf = resized;
+            cap = next_cap;
+        }
+        if (need_space) {
+            buf[len++] = ' ';
+        }
+        memcpy(buf + len, seg + start, trimmed_len);
+        len += trimmed_len;
+        buf[len] = '\0';
+    }
+
+    jstring out = (*env)->NewStringUTF(env, buf);
+    free(buf);
+    if (out == NULL) {
+        write_status_out(env, status_out, -1);
+    }
+    return out;
+}
+
+JNIEXPORT jstring JNICALL
 Java_com_whispercpp_whisper_WhisperLib_00024Companion_fullTranscribeWithParams(
         JNIEnv *env, jobject thiz, jlong context_ptr, jint num_threads,
         jfloatArray audio_data,
@@ -361,13 +445,16 @@ Java_com_whispercpp_whisper_WhisperLib_00024Companion_fullTranscribeWithParams(
         jboolean single_segment, jboolean print_timestamps,
         jfloat no_speech_thold, jfloat logprob_thold, jfloat entropy_thold,
         jstring vad_model_path, jint beam_size, jboolean no_timestamps,
-        jfloat temperature_inc, jboolean no_context, jint audio_ctx) {
+        jfloat temperature, jfloat temperature_inc, jint max_tokens,
+        jboolean suppress_nst, jboolean no_context, jint audio_ctx,
+        jintArray status_out) {
     UNUSED(thiz);
 
     struct whisper_context *context = (struct whisper_context *) context_ptr;
     if (context == NULL) {
         LOGE("fullTranscribeWithParams: null context");
-        return -1;
+        write_status_out(env, status_out, -1);
+        return NULL;
     }
 
     const char *lang_chars = NULL;
@@ -375,7 +462,8 @@ Java_com_whispercpp_whisper_WhisperLib_00024Companion_fullTranscribeWithParams(
         lang_chars = (*env)->GetStringUTFChars(env, lang, NULL);
         if (lang_chars == NULL) {
             LOGE("fullTranscribeWithParams: failed to read lang string");
-            return -1;
+            write_status_out(env, status_out, -1);
+            return NULL;
         }
     }
 
@@ -385,7 +473,8 @@ Java_com_whispercpp_whisper_WhisperLib_00024Companion_fullTranscribeWithParams(
         if (prompt_chars == NULL) {
             LOGE("fullTranscribeWithParams: failed to read initial_prompt string");
             if (lang != NULL) (*env)->ReleaseStringUTFChars(env, lang, lang_chars);
-            return -1;
+            write_status_out(env, status_out, -1);
+            return NULL;
         }
     }
 
@@ -396,7 +485,8 @@ Java_com_whispercpp_whisper_WhisperLib_00024Companion_fullTranscribeWithParams(
             LOGE("fullTranscribeWithParams: failed to read vad_model_path string");
             if (lang != NULL) (*env)->ReleaseStringUTFChars(env, lang, lang_chars);
             if (initial_prompt != NULL) (*env)->ReleaseStringUTFChars(env, initial_prompt, prompt_chars);
-            return -1;
+            write_status_out(env, status_out, -1);
+            return NULL;
         }
     }
 
@@ -407,7 +497,8 @@ Java_com_whispercpp_whisper_WhisperLib_00024Companion_fullTranscribeWithParams(
         if (lang != NULL) (*env)->ReleaseStringUTFChars(env, lang, lang_chars);
         if (initial_prompt != NULL) (*env)->ReleaseStringUTFChars(env, initial_prompt, prompt_chars);
         if (vad_model_path != NULL) (*env)->ReleaseStringUTFChars(env, vad_model_path, vad_chars);
-        return -1;
+        write_status_out(env, status_out, -1);
+        return NULL;
     }
 
     // Sanity-clamp the caller-provided thresholds.
@@ -433,7 +524,11 @@ Java_com_whispercpp_whisper_WhisperLib_00024Companion_fullTranscribeWithParams(
     params.single_segment = single_segment;
     params.print_timestamps = print_timestamps;
     params.no_timestamps = no_timestamps;
+    params.greedy.best_of = 1;
+    params.temperature = temperature;
     params.temperature_inc = temperature_inc < 0.0f ? 0.0f : temperature_inc;
+    params.max_tokens = max_tokens > 0 ? max_tokens : 0;
+    params.suppress_nst = suppress_nst;
     params.no_speech_thold = no_speech_thold;
     params.logprob_thold = logprob_thold;
     params.entropy_thold = entropy_thold;
@@ -452,40 +547,68 @@ Java_com_whispercpp_whisper_WhisperLib_00024Companion_fullTranscribeWithParams(
     if (abort_state == NULL) {
         LOGE("fullTranscribeWithParams: could not allocate abort state");
     } else {
+        pthread_mutex_lock(&abort_states_mutex);
+        abort_state->has_state_timings = false;
+        pthread_mutex_unlock(&abort_states_mutex);
         params.abort_callback = vozlocal_abort_callback;
         params.abort_callback_user_data = abort_state;
     }
 
+    struct whisper_state *state = whisper_init_state(context);
+    if (state == NULL) {
+        LOGE("fullTranscribeWithParams: whisper_init_state failed");
+        (*env)->ReleaseFloatArrayElements(env, audio_data, audio_data_arr, JNI_ABORT);
+        if (lang != NULL) (*env)->ReleaseStringUTFChars(env, lang, lang_chars);
+        if (initial_prompt != NULL) (*env)->ReleaseStringUTFChars(env, initial_prompt, prompt_chars);
+        if (vad_model_path != NULL) (*env)->ReleaseStringUTFChars(env, vad_model_path, vad_chars);
+        write_status_out(env, status_out, -1);
+        return NULL;
+    }
+
     LOGI("whisper_full: strategy=%s, language=%s, threads=%d, samples=%d, "
          "single_segment=%d, print_timestamps=%d, no_timestamps=%d, no_speech_thold=%.2f, "
-         "logprob_thold=%.2f, entropy_thold=%.2f, vad=%d, beam_size=%d, temperature_inc=%.2f, "
-         "audio_ctx=%d",
+         "logprob_thold=%.2f, entropy_thold=%.2f, vad=%d, beam_size=%d, best_of=%d, "
+         "temperature=%.2f, temperature_inc=%.2f, max_tokens=%d, suppress_nst=%d, audio_ctx=%d",
          (strategy == WHISPER_SAMPLING_BEAM_SEARCH) ? "beam" : "greedy",
          params.language, num_threads, audio_data_length,
          (int) single_segment, (int) print_timestamps, (int) no_timestamps,
          no_speech_thold, logprob_thold, entropy_thold,
-         (int) params.vad, beam_size, params.temperature_inc,
-         params.audio_ctx);
+         (int) params.vad, beam_size, params.greedy.best_of,
+         params.temperature, params.temperature_inc, params.max_tokens,
+         (int) params.suppress_nst, params.audio_ctx);
 
-    whisper_reset_timings(context);
-    const int result = whisper_full(context, params, audio_data_arr, audio_data_length);
+    const int result = whisper_full_with_state(
+            context, state, params, audio_data_arr, audio_data_length);
     const bool was_aborted = abort_state != NULL &&
             atomic_load_explicit(&abort_state->requested, memory_order_relaxed);
     if (result != 0) {
-        LOGE("whisper_full failed with status=%d, aborted=%d", result, (int) was_aborted);
+        LOGE("whisper_full_with_state failed with status=%d, aborted=%d", result, (int) was_aborted);
     }
 
+    jstring output_text = NULL;
+    // Keep native errors distinct from cooperative cancellation for Kotlin.
+    const jint final_status = was_aborted ? -2 : result;
+    write_status_out(env, status_out, final_status);
+    if (final_status == 0) {
+        output_text = collect_trimmed_segments_from_state(env, state, status_out);
+    }
+
+    if (abort_state != NULL) {
+        float state_timings[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+        vozlocal_get_state_timing_totals(state, state_timings);
+        pthread_mutex_lock(&abort_states_mutex);
+        memcpy(abort_state->last_timings, state_timings, sizeof(state_timings));
+        abort_state->has_state_timings = true;
+        pthread_mutex_unlock(&abort_states_mutex);
+    }
+
+    whisper_free_state(state);
     (*env)->ReleaseFloatArrayElements(env, audio_data, audio_data_arr, JNI_ABORT);
     if (lang != NULL) (*env)->ReleaseStringUTFChars(env, lang, lang_chars);
     if (initial_prompt != NULL) (*env)->ReleaseStringUTFChars(env, initial_prompt, prompt_chars);
     if (vad_model_path != NULL) (*env)->ReleaseStringUTFChars(env, vad_model_path, vad_chars);
-    // Keep native errors distinct from cooperative cancellation for Kotlin.
-    return was_aborted ? -2 : result;
+    return output_text;
 }
-
-// Implemented in the generated app-owned C++ translation unit. The upstream
-// public API returns per-call averages allocated with new, not stage totals.
-extern void vozlocal_get_timing_totals(struct whisper_context *context, float *values);
 
 JNIEXPORT jfloatArray JNICALL
 Java_com_whispercpp_whisper_WhisperLib_00024Companion_getNativeTimings(
@@ -493,7 +616,20 @@ Java_com_whispercpp_whisper_WhisperLib_00024Companion_getNativeTimings(
     UNUSED(thiz);
     jfloat values[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
     struct whisper_context *context = (struct whisper_context *) context_ptr;
-    vozlocal_get_timing_totals(context, values);
+    bool used_state_timings = false;
+    pthread_mutex_lock(&abort_states_mutex);
+    struct vozlocal_abort_state *state = abort_states;
+    while (state != NULL && state->context != context) {
+        state = state->next;
+    }
+    if (state != NULL && state->has_state_timings) {
+        memcpy(values, state->last_timings, sizeof(values));
+        used_state_timings = true;
+    }
+    pthread_mutex_unlock(&abort_states_mutex);
+    if (!used_state_timings) {
+        vozlocal_get_timing_totals(context, values);
+    }
     jfloatArray result = (*env)->NewFloatArray(env, 5);
     if (result != NULL) {
         (*env)->SetFloatArrayRegion(env, result, 0, 5, values);

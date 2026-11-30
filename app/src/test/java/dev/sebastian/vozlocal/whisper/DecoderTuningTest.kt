@@ -87,13 +87,20 @@ class DecoderTuningTest {
         assertEquals(1024, copied.audioCtx)
         assertTrue(copied.singleSegment)
 
-        // Test forLiveAudio resets audioCtx to 0 and adjusts live audio flags,
+        // Test forLiveAudio computes duration-binned audioCtx and tight live audio flags,
         // while preserving promptMode
-        val liveAudioParams = customParams.forLiveAudio(16_000 * 5)
-        assertEquals(0, liveAudioParams.audioCtx)
+        val liveAudioParams = customParams.forLiveAudio(16_000 * 5, modelId = "whisper_small")
+        assertEquals(448, liveAudioParams.audioCtx)
         assertEquals(PromptMode.OFF, liveAudioParams.promptMode)
         assertFalse(liveAudioParams.singleSegment)
         assertFalse(liveAudioParams.printTimestamps)
+        assertTrue(liveAudioParams.noTimestamps)
+        assertEquals(-0.8f, liveAudioParams.temperature, 0.0001f)
+        assertEquals(1.0f, liveAudioParams.temperatureInc, 0.0001f)
+        assertEquals(91, liveAudioParams.maxTokens)
+
+        val tinyLiveParams = customParams.forLiveAudio(16_000 * 5, modelId = "whisper_tiny")
+        assertEquals(0, tinyLiveParams.audioCtx)
     }
 
     @Test
