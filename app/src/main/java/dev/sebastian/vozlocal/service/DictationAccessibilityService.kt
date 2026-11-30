@@ -944,7 +944,8 @@ class DictationAccessibilityService : AccessibilityService() {
                 textToInsert = text,
                 selectionStart = targetNode.textSelectionStart,
                 selectionEnd = targetNode.textSelectionEnd,
-                isPlaceholder = isPlaceholder
+                isPlaceholder = isPlaceholder,
+                language = if (::repository.isInitialized) repository.getLanguage() else null
             )
             val arguments = Bundle()
             arguments.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, newText)

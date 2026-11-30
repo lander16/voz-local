@@ -97,4 +97,52 @@ class TextPolishEngineTest {
         assertEquals("Hola mundo.", engine.polish("um eh hola mundo", "es,en"))
         assertEquals("También canción.", engine.polish("tambien cancion", "es,en"))
     }
+
+    @Test
+    fun polish_repairsSpanishSelfCorrectionsDeterministically() = runTest {
+        assertEquals(
+            "Nos vemos el miércoles.",
+            engine.polish("nos vemos el martes, perdón, miércoles", "es")
+        )
+        assertEquals(
+            "A las 4.",
+            engine.polish("a las 3, no espera, 4", "es")
+        )
+        assertEquals(
+            "Llamé a María.",
+            engine.polish("llamé a Ana, perdón, María", "es")
+        )
+    }
+
+    @Test
+    fun polish_repairsEnglishAndBilingualSelfCorrectionsDeterministically() = runTest {
+        assertEquals(
+            "Meet me on Wednesday.",
+            engine.polish("meet me on Tuesday, sorry, Wednesday", "en")
+        )
+        assertEquals(
+            "25 chairs.",
+            engine.polish("20 chairs. Make that 25 chairs.", "en")
+        )
+        assertEquals(
+            "Dallas.",
+            engine.polish("Denver, no, Dallas", "en")
+        )
+        assertEquals(
+            "Nos vemos el miércoles.",
+            engine.polish("nos vemos el martes, perdón, miércoles", "es,en")
+        )
+    }
+
+    @Test
+    fun polish_preservesNegationsAndMinimalModeSkipsSelfCorrection() = runTest {
+        assertEquals(
+            "Martes nunca más, perdón, miércoles.",
+            engine.polish("martes nunca más, perdón, miércoles", "es")
+        )
+        assertEquals(
+            "Nos vemos el martes, perdón, miércoles.",
+            engine.polish("nos vemos el martes, perdón, miércoles", "es", CleanupMode.MINIMAL)
+        )
+    }
 }

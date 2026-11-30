@@ -27,16 +27,19 @@ data class VerifiedModelFile(
 )
 
 object ModelUrls {
+    const val WHISPER_REVISION = "5359861c739e955e79d9a303bcbc70fb988958b1"
+    const val SILERO_VAD_REVISION = "9ffd54a1e1ee413ddf265af9913beaf518d1639b"
+
     // Use quantized q8_0 / q5_1 models for fast mobile inference (optimal memory bandwidth & accuracy)
     val URL_MAP = mapOf(
-        "whisper_base" to "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q8_0.bin",
-        "whisper_tiny" to "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny-q8_0.bin",
-        "whisper_base_en" to "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en-q8_0.bin",
-        "whisper_small" to "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q8_0.bin",
-        "whisper_small_q5_1" to "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin",
-        "whisper_large_v3_turbo" to "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin",
-        "whisper_medium" to "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium-q8_0.bin",
-        "silero_vad" to "https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v6.2.0.bin"
+        "whisper_base" to "https://huggingface.co/ggerganov/whisper.cpp/resolve/$WHISPER_REVISION/ggml-base-q8_0.bin",
+        "whisper_tiny" to "https://huggingface.co/ggerganov/whisper.cpp/resolve/$WHISPER_REVISION/ggml-tiny-q8_0.bin",
+        "whisper_base_en" to "https://huggingface.co/ggerganov/whisper.cpp/resolve/$WHISPER_REVISION/ggml-base.en-q8_0.bin",
+        "whisper_small" to "https://huggingface.co/ggerganov/whisper.cpp/resolve/$WHISPER_REVISION/ggml-small-q8_0.bin",
+        "whisper_small_q5_1" to "https://huggingface.co/ggerganov/whisper.cpp/resolve/$WHISPER_REVISION/ggml-small-q5_1.bin",
+        "whisper_large_v3_turbo" to "https://huggingface.co/ggerganov/whisper.cpp/resolve/$WHISPER_REVISION/ggml-large-v3-turbo-q5_0.bin",
+        "whisper_medium" to "https://huggingface.co/ggerganov/whisper.cpp/resolve/$WHISPER_REVISION/ggml-medium-q8_0.bin",
+        "silero_vad" to "https://huggingface.co/ggml-org/whisper-vad/resolve/$SILERO_VAD_REVISION/ggml-silero-v6.2.0.bin"
     )
 
     private val MIN_VALID_BYTES = mapOf(

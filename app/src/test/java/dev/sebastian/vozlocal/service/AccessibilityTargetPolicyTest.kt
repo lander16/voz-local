@@ -215,4 +215,92 @@ class AccessibilityTargetPolicyTest {
         )
         org.junit.Assert.assertEquals("después ahora", result)
     }
+
+    @Test
+    fun computeInsertionLowercasesCommonMidSentenceWordsForActiveLanguage() {
+        org.junit.Assert.assertEquals(
+            "Nos vemos porque llegué tarde",
+            AccessibilityTargetPolicy.computeInsertionText(
+                rawText = "Nos vemos ",
+                textToInsert = "Porque llegué tarde",
+                selectionStart = 10,
+                selectionEnd = 10,
+                language = "es"
+            )
+        )
+        org.junit.Assert.assertEquals(
+            "I went because it rained",
+            AccessibilityTargetPolicy.computeInsertionText(
+                rawText = "I went",
+                textToInsert = "Because it rained",
+                selectionStart = -1,
+                selectionEnd = -1,
+                language = "en"
+            )
+        )
+        org.junit.Assert.assertEquals(
+            "Nos vemos because it rained",
+            AccessibilityTargetPolicy.computeInsertionText(
+                rawText = "Nos vemos ",
+                textToInsert = "Because it rained",
+                selectionStart = 10,
+                selectionEnd = 10,
+                language = "es,en"
+            )
+        )
+    }
+
+    @Test
+    fun computeInsertionPreservesCapitalsAtSentenceStartAndForProperNounsAndAcronyms() {
+        org.junit.Assert.assertEquals(
+            "Hola. También quiero ir",
+            AccessibilityTargetPolicy.computeInsertionText(
+                rawText = "Hola. ",
+                textToInsert = "También quiero ir",
+                selectionStart = 6,
+                selectionEnd = 6,
+                language = "es"
+            )
+        )
+        org.junit.Assert.assertEquals(
+            "Voy a Madrid mañana",
+            AccessibilityTargetPolicy.computeInsertionText(
+                rawText = "Voy a ",
+                textToInsert = "Madrid mañana",
+                selectionStart = 6,
+                selectionEnd = 6,
+                language = "es"
+            )
+        )
+        org.junit.Assert.assertEquals(
+            "Use the API key",
+            AccessibilityTargetPolicy.computeInsertionText(
+                rawText = "Use the ",
+                textToInsert = "API key",
+                selectionStart = 8,
+                selectionEnd = 8,
+                language = "en"
+            )
+        )
+        org.junit.Assert.assertEquals(
+            "My new iPhone works",
+            AccessibilityTargetPolicy.computeInsertionText(
+                rawText = "My new ",
+                textToInsert = "iPhone works",
+                selectionStart = 7,
+                selectionEnd = 7,
+                language = "en"
+            )
+        )
+        org.junit.Assert.assertEquals(
+            "Ich mag Haus",
+            AccessibilityTargetPolicy.computeInsertionText(
+                rawText = "Ich mag ",
+                textToInsert = "Haus",
+                selectionStart = 8,
+                selectionEnd = 8,
+                language = "de"
+            )
+        )
+    }
 }

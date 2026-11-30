@@ -94,6 +94,8 @@ class TextPolishEngine {
         var result = text
 
         if (cleanupMode != CleanupMode.MINIMAL) {
+            result = SelfCorrectionCleaner.clean(result, language)
+
             val fillers = if (cleanupMode == CleanupMode.AGGRESSIVE) aggressiveFillerRegexesFor(language) else fillerRegexesFor(language)
             for (re in fillers) {
                 result = re.replace(result, " ")

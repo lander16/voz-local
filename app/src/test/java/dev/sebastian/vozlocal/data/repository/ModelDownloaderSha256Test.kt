@@ -126,4 +126,16 @@ class ModelDownloaderSha256Test {
             tempFile.delete()
         }
     }
+
+    @Test
+    fun allHuggingFaceUrlsArePinnedToImmutableRevisions() {
+        val pinnedRegex = Regex("^https://huggingface\\.co/[^/]+/[^/]+/resolve/[0-9a-f]{40}/.+")
+        for ((modelId, url) in ModelUrls.URL_MAP) {
+            assertFalse("Model '$modelId' URL must not use mutable /resolve/main/", url.contains("/resolve/main/"))
+            assertTrue(
+                "Model '$modelId' URL '$url' must pin an immutable 40-char commit SHA",
+                pinnedRegex.matches(url)
+            )
+        }
+    }
 }
