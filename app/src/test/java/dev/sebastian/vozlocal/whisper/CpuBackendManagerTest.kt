@@ -8,9 +8,10 @@ import org.junit.Test
 
 class CpuBackendManagerTest {
     @Test
-    fun modeParsingIsOptInAndRejectsUnknownValues() {
-        assertEquals(CpuBackendMode.COMPATIBILITY, CpuBackendMode.parse(null))
+    fun modeParsingDefaultsToAutomaticAndRejectsUnknownValues() {
+        assertEquals(CpuBackendMode.AUTOMATIC, CpuBackendMode.parse(null))
         assertEquals(CpuBackendMode.COMPATIBILITY, CpuBackendMode.parse("future-mode"))
+        assertEquals(CpuBackendMode.COMPATIBILITY, CpuBackendMode.parse("COMPATIBILITY"))
         assertEquals(CpuBackendMode.AUTOMATIC, CpuBackendMode.parse("AUTOMATIC"))
     }
 

@@ -12,15 +12,17 @@ enum class CpuBackendMode {
     AUTOMATIC;
 
     companion object {
-        fun parse(value: String?): CpuBackendMode =
-            values().firstOrNull { it.name == value } ?: COMPATIBILITY
+        fun parse(value: String?): CpuBackendMode = when (value) {
+            null -> AUTOMATIC
+            else -> values().firstOrNull { it.name == value } ?: COMPATIBILITY
+        }
     }
 }
 
 data class CpuBackendDiagnostics(
     val status: String = "uninitialized",
-    val requestedMode: CpuBackendMode = CpuBackendMode.COMPATIBILITY,
-    val effectiveMode: CpuBackendMode = CpuBackendMode.COMPATIBILITY,
+    val requestedMode: CpuBackendMode = CpuBackendMode.AUTOMATIC,
+    val effectiveMode: CpuBackendMode = CpuBackendMode.AUTOMATIC,
     val tier: String = "none",
     val features: List<String> = emptyList(),
     val nativeBuildId: String = "unknown",
@@ -75,8 +77,8 @@ object CpuBackendManager {
 
     @Volatile
     private var initialized = false
-    private var processRequestedMode = CpuBackendMode.COMPATIBILITY
-    private var processEffectiveMode = CpuBackendMode.COMPATIBILITY
+    private var processRequestedMode = CpuBackendMode.AUTOMATIC
+    private var processEffectiveMode = CpuBackendMode.AUTOMATIC
     private var recovered = false
 
     fun startup(context: Context) {

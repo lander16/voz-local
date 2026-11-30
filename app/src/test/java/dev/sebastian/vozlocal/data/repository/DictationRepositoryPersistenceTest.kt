@@ -92,11 +92,11 @@ class DictationRepositoryPersistenceTest {
     }
 
     @Test
-    fun cpuBackendModeIsOptInAndRoundTrips() {
+    fun cpuBackendModeDefaultsToAutomaticAndRoundTrips() {
         val repo = newRepository()
-        assertEquals(CpuBackendMode.COMPATIBILITY, repo.getCpuBackendMode())
-        repo.saveCpuBackendMode(CpuBackendMode.AUTOMATIC)
-        assertEquals(CpuBackendMode.AUTOMATIC, newRepository().getCpuBackendMode())
+        assertEquals(CpuBackendMode.AUTOMATIC, repo.getCpuBackendMode())
+        repo.saveCpuBackendMode(CpuBackendMode.COMPATIBILITY)
+        assertEquals(CpuBackendMode.COMPATIBILITY, newRepository().getCpuBackendMode())
     }
 
     @Test

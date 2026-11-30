@@ -769,7 +769,7 @@ fun SettingsSheet(
                     onClick = { viewModel.setCpuBackendMode(CpuBackendMode.COMPATIBILITY) }
                 )
                 cleanupOptionRow(
-                    title = "Automatic (experimental)",
+                    title = "Automatic (default)",
                     description = "Safely detects FP16, dot-product, I8MM and newer CPU kernels.",
                     selected = cpuBackendMode == CpuBackendMode.AUTOMATIC,
                     onClick = { viewModel.setCpuBackendMode(CpuBackendMode.AUTOMATIC) }
