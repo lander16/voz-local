@@ -428,7 +428,14 @@ static jlong core_bits(const cpu_set_t *set) {
     return bits;
 }
 
-static jlong pool_mask(jlong fast, int threads) {
+static int unpinned_threads(int threads) {
+    cpu_set_t mine;
+    if (sched_getaffinity(0, sizeof(mine), &mine) != 0) return threads;
+    const int cores = CPU_COUNT(&mine);
+    return (cores > 0 && cores < threads) ? cores : threads;
+}
+
+static jlong pool_mask(jlong fast, int requested_threads, int *pinned_threads_out) {
     if (fast == 0) return 0;
     cpu_set_t allowed;
     if (sched_getaffinity(0, sizeof(allowed), &allowed) != 0) return 0;
@@ -438,27 +445,22 @@ static jlong pool_mask(jlong fast, int threads) {
     CPU_ZERO(&wanted);
     for (int core = 0; core < GGML_MAX_N_THREADS && core < 64; ++core) {
         const jlong bit = ((jlong) 1) << core;
-        if (fast & bit) {
+        if ((fast & bit) && CPU_ISSET(core, &allowed)) {
             usable |= bit;
             ++cores;
             CPU_SET(core, &wanted);
         }
     }
-    if (cores < threads) return 0;
+    if (cores < 2) return 0;
     bool pinned = sched_setaffinity(0, sizeof(wanted), &wanted) == 0;
     cpu_set_t got;
     if (pinned) {
         pinned = sched_getaffinity(0, sizeof(got), &got) == 0 && core_bits(&got) == usable;
     }
     sched_setaffinity(0, sizeof(allowed), &allowed);
-    return pinned ? usable : 0;
-}
-
-static int unpinned_threads(int threads) {
-    cpu_set_t mine;
-    if (sched_getaffinity(0, sizeof(mine), &mine) != 0) return threads;
-    const int cores = CPU_COUNT(&mine);
-    return (cores > 0 && cores < threads) ? cores : threads;
+    if (!pinned) return 0;
+    *pinned_threads_out = (requested_threads < cores) ? requested_threads : cores;
+    return usable;
 }
 
 static struct ggml_threadpool *ensure_context_threadpool(
@@ -469,8 +471,11 @@ static struct ggml_threadpool *ensure_context_threadpool(
         jlong *effective_mask_out) {
     int eff_threads = requested_threads > 0 ? requested_threads : 1;
     if (eff_threads > GGML_MAX_N_THREADS) eff_threads = GGML_MAX_N_THREADS;
-    const jlong mask = pool_mask(fast_mask, eff_threads);
-    if (mask == 0) {
+    int pinned_threads = eff_threads;
+    const jlong mask = pool_mask(fast_mask, eff_threads, &pinned_threads);
+    if (mask != 0) {
+        eff_threads = pinned_threads;
+    } else {
         eff_threads = unpinned_threads(eff_threads);
         if (eff_threads < 1) eff_threads = 1;
     }
