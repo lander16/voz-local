@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.sebastian.vozlocal.data.model.TranscriptionHistory
 import dev.sebastian.vozlocal.R
+import dev.sebastian.vozlocal.audio.VadMode
 import dev.sebastian.vozlocal.polish.TextPolishEngine.CleanupMode
 import dev.sebastian.vozlocal.ui.formatShortDateTime
 import dev.sebastian.vozlocal.ui.theme.*
@@ -78,7 +79,7 @@ fun SettingsSheet(
     val entropyThold by viewModel.entropyThold.collectAsStateWithLifecycle()
     val initialPrompt by viewModel.initialPrompt.collectAsStateWithLifecycle()
     val isVadModelReady by viewModel.isVadModelReady.collectAsStateWithLifecycle()
-    val useVad by viewModel.useVad.collectAsStateWithLifecycle()
+    val vadMode by viewModel.vadMode.collectAsStateWithLifecycle()
     val spokenPunctuationCommands by viewModel.spokenPunctuationCommands.collectAsStateWithLifecycle()
     val deniedPackages by viewModel.deniedPackages.collectAsStateWithLifecycle()
     val launchableApps by viewModel.launchableApps.collectAsStateWithLifecycle()
@@ -943,27 +944,30 @@ fun SettingsSheet(
                     )
                 }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainer)
-                        .toggleable(value = useVad, role = Role.Switch, onValueChange = { viewModel.setUseVad(it) })
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(text = "Use VAD when ready", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                        Text(text = "Default on for faster dictation; disable if it clips speech", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Switch(
-                        checked = useVad,
-                        onCheckedChange = null,
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = PrimaryColor)
-                    )
-                }
+                Text(
+                    text = "Silero VAD mode",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                cleanupOptionRow(
+                    title = "Auto (default)",
+                    description = "Uses Silero VAD for 15s+ clips, shared files, or noisy rooms.",
+                    selected = vadMode == VadMode.AUTO,
+                    onClick = { viewModel.setVadMode(VadMode.AUTO) }
+                )
+                cleanupOptionRow(
+                    title = "Always",
+                    description = "Runs Silero VAD on every Whisper dictation when ready.",
+                    selected = vadMode == VadMode.ALWAYS,
+                    onClick = { viewModel.setVadMode(VadMode.ALWAYS) }
+                )
+                cleanupOptionRow(
+                    title = "Off",
+                    description = "Skips Silero VAD; relies on fast silence trimming only.",
+                    selected = vadMode == VadMode.OFF,
+                    onClick = { viewModel.setVadMode(VadMode.OFF) }
+                )
 
                 Row(
                     modifier = Modifier

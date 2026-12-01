@@ -15,6 +15,8 @@ import dev.sebastian.vozlocal.fastconformer.FastConformerModelDownloader
 import dev.sebastian.vozlocal.performance.StopToTextTrace
 import dev.sebastian.vozlocal.audio.AudioDecoder
 import dev.sebastian.vozlocal.audio.AudioSilenceTrimmer
+import dev.sebastian.vozlocal.audio.VadMode
+import dev.sebastian.vozlocal.audio.VadPolicy
 import dev.sebastian.vozlocal.data.local.AppDatabase
 import dev.sebastian.vozlocal.data.model.DictationModel
 import dev.sebastian.vozlocal.data.model.DictationStat
@@ -419,10 +421,22 @@ class DictationRepository(
         prefs.edit { putString("prompt_mode", mode.name) }
     }
 
-    fun getUseVad(): Boolean = prefs.getBoolean("use_vad", true)
+    fun getVadMode(): VadMode = VadMode.parse(
+        value = prefs.getString("vad_mode", null),
+        legacyUseVad = prefs.getBoolean("use_vad", true)
+    )
+
+    fun saveVadMode(mode: VadMode) {
+        prefs.edit {
+            putString("vad_mode", mode.name)
+            putBoolean("use_vad", mode != VadMode.OFF)
+        }
+    }
+
+    fun getUseVad(): Boolean = getVadMode() != VadMode.OFF
 
     fun saveUseVad(value: Boolean) {
-        prefs.edit { putBoolean("use_vad", value) }
+        saveVadMode(if (value) VadMode.AUTO else VadMode.OFF)
     }
 
     fun getSpokenPunctuationCommands(): Boolean = prefs.getBoolean("spoken_punctuation_commands", false)
@@ -1034,9 +1048,10 @@ class DictationRepository(
                 }
                 checkEnvironment()
                 check(engine.loadModel(selected.id))
+                val ambientNoiseRms = AudioSilenceTrimmer.trimWithMetrics(samples).ambientNoiseRms
                 val base = currentWhisperParams().forLiveAudio(samples.size, modelId = selected.id).copy(
                     language = getLanguage(),
-                    vadModelPath = vadPathFor(samples.size, sharedFile = false)
+                    vadModelPath = vadPathFor(samples.size, sharedFile = false, ambientNoiseRms = ambientNoiseRms)
                 )
                 val effective = base.copy(initialPrompt = dev.sebastian.vozlocal.whisper.effectivePrompt(
                     base.language, base.initialPrompt, base.promptMode
@@ -1103,7 +1118,8 @@ class DictationRepository(
 
         // Trim leading and trailing silence to avoid processing dead audio frames
         val trim = trace?.begin("audio_silence_trim")
-        val trimmed = try { AudioSilenceTrimmer.trim(samples) } finally { trace?.end(trim) }
+        val trimResult = try { AudioSilenceTrimmer.trimWithMetrics(samples) } finally { trace?.end(trim) }
+        val trimmed = trimResult.samples
         if (trimmed.isEmpty() && samples.isNotEmpty()) {
             Log.i(TAG, "Audio is complete silence; skipping Whisper inference.")
             return@withContext ""
@@ -1166,7 +1182,11 @@ class DictationRepository(
                 params = currentWhisperParams()
                     .forLiveAudio(activeSamples.size, modelId = modelId)
                     .copy(
-                        vadModelPath = vadPathFor(activeSamples.size, sharedFile = false)
+                        vadModelPath = vadPathFor(
+                            sampleCount = activeSamples.size,
+                            sharedFile = false,
+                            ambientNoiseRms = trimResult.ambientNoiseRms
+                        )
                     )
                 )
           }
@@ -1293,8 +1313,14 @@ class DictationRepository(
         )
     }
 
-    private fun vadPathFor(sampleCount: Int, sharedFile: Boolean): String? {
-        if (!getUseVad()) return null
+    internal fun vadPathFor(
+        sampleCount: Int,
+        sharedFile: Boolean,
+        ambientNoiseRms: Float = 0f,
+    ): String? {
+        if (!VadPolicy.shouldUseVad(getVadMode(), sampleCount, sharedFile, ambientNoiseRms)) {
+            return null
+        }
         return _vadModelPath.value
     }
 

@@ -8,6 +8,7 @@ import dev.sebastian.vozlocal.BuildConfig
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.sebastian.vozlocal.audio.AudioRecorder
+import dev.sebastian.vozlocal.audio.VadMode
 import dev.sebastian.vozlocal.data.model.DictationModel
 import dev.sebastian.vozlocal.data.model.DictationStat
 import dev.sebastian.vozlocal.data.model.DictionaryWord
@@ -243,6 +244,7 @@ class MainViewModel(
     val logprobThold = MutableStateFlow(repository.getLogprobThold())
     val entropyThold = MutableStateFlow(repository.getEntropyThold())
     val initialPrompt = MutableStateFlow(repository.getInitialPrompt() ?: "")
+    val vadMode = MutableStateFlow(repository.getVadMode())
     val useVad = MutableStateFlow(repository.getUseVad())
     val spokenPunctuationCommands = MutableStateFlow(repository.getSpokenPunctuationCommands())
     val deniedPackages = MutableStateFlow(repository.getDeniedPackages())
@@ -363,9 +365,14 @@ class MainViewModel(
         initialPrompt.value = value
     }
 
+    fun setVadMode(mode: VadMode) {
+        repository.saveVadMode(mode)
+        vadMode.value = mode
+        useVad.value = mode != VadMode.OFF
+    }
+
     fun setUseVad(value: Boolean) {
-        repository.saveUseVad(value)
-        useVad.value = value
+        setVadMode(if (value) VadMode.AUTO else VadMode.OFF)
     }
 
     fun setSpokenPunctuationCommands(value: Boolean) {

@@ -2,6 +2,7 @@ package dev.sebastian.vozlocal.data.repository
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import dev.sebastian.vozlocal.audio.VadMode
 import dev.sebastian.vozlocal.polish.TextPolishEngine.CleanupMode
 import dev.sebastian.vozlocal.whisper.CpuBackendMode
 import dev.sebastian.vozlocal.whisper.PromptMode
@@ -158,6 +159,26 @@ class DictationRepositoryPersistenceTest {
             repo.savePromptMode(mode)
             assertEquals(mode, repo.getPromptMode())
             assertEquals(mode, newRepository().getPromptMode())
+        }
+    }
+
+    @Test
+    fun vadMode_defaultsToAutoRoundTripsAndMigratesLegacyPref() {
+        val repo = newRepository()
+        assertEquals(VadMode.AUTO, repo.getVadMode())
+        assertTrue(repo.getUseVad())
+
+        // Legacy use_vad = false without vad_mode migrates to OFF
+        ApplicationProvider.getApplicationContext<Context>()
+            .getSharedPreferences("vozlocal_prefs", Context.MODE_PRIVATE)
+            .edit().putBoolean("use_vad", false).remove("vad_mode").commit()
+        assertEquals(VadMode.OFF, newRepository().getVadMode())
+        assertFalse(newRepository().getUseVad())
+
+        for (mode in VadMode.values()) {
+            repo.saveVadMode(mode)
+            assertEquals(mode, newRepository().getVadMode())
+            assertEquals(mode != VadMode.OFF, newRepository().getUseVad())
         }
     }
 }

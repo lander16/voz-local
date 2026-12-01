@@ -19,13 +19,21 @@ object AudioSilenceTrimmer {
     private const val MIN_TRIM_MS = 150
     private const val CONSERVATIVE_NOISE_PEAK_THRESHOLD = 0.015f
 
-    fun trim(samples: FloatArray, sampleRate: Int = SAMPLE_RATE): FloatArray {
-        if (samples.isEmpty() || sampleRate <= 0) return samples
-        if (samples.size <= sampleRate * MIN_DURATION_MS / 1000) return samples
+    class TrimResult(
+        val samples: FloatArray,
+        val ambientNoiseRms: Float,
+    )
+
+    fun trim(samples: FloatArray, sampleRate: Int = SAMPLE_RATE): FloatArray =
+        trimWithMetrics(samples, sampleRate).samples
+
+    fun trimWithMetrics(samples: FloatArray, sampleRate: Int = SAMPLE_RATE): TrimResult {
+        if (samples.isEmpty() || sampleRate <= 0) return TrimResult(samples, 0f)
+        if (samples.size <= sampleRate * MIN_DURATION_MS / 1000) return TrimResult(samples, 0f)
 
         val frameSize = (sampleRate * FRAME_MS / 1000).coerceAtLeast(1)
         val frameCount = samples.size / frameSize
-        if (frameCount < 4) return samples
+        if (frameCount < 4) return TrimResult(samples, 0f)
 
         val rms = FloatArray(frameCount)
         for (frame in 0 until frameCount) {
@@ -37,6 +45,12 @@ object AudioSilenceTrimmer {
             }
             rms[frame] = sqrt(sum / frameSize).toFloat()
         }
+
+        // Estimate steady ambient noise from the 15th percentile of 20ms frame RMS
+        // so immediate speech in a quiet room does not look like high background noise.
+        val sortedRms = rms.copyOf().apply { sort() }
+        val p15Index = ((sortedRms.size - 1) * 15) / 100
+        val ambientNoiseRms = sortedRms[p15Index]
 
         // Only estimate initial ambient noise from the LEADING edge (first 250ms).
         // NEVER estimate noise from the trailing edge because the user often presses Stop
@@ -57,11 +71,12 @@ object AudioSilenceTrimmer {
                 val abs = kotlin.math.abs(s)
                 if (abs > maxPeak) maxPeak = abs
             }
-            return if (maxPeak < CONSERVATIVE_NOISE_PEAK_THRESHOLD) {
+            val resultSamples = if (maxPeak < CONSERVATIVE_NOISE_PEAK_THRESHOLD) {
                 floatArrayOf()
             } else {
                 samples
             }
+            return TrimResult(resultSamples, ambientNoiseRms)
         }
 
         var last = frameCount - 1
@@ -86,8 +101,8 @@ object AudioSilenceTrimmer {
         val minTrimSamples = sampleRate * MIN_TRIM_MS / 1000
         val leadingTrim = startSample
         val trailingTrim = samples.size - endSample
-        if (leadingTrim < minTrimSamples && trailingTrim < minTrimSamples) return samples
-        if (endSample <= startSample) return samples
-        return samples.copyOfRange(startSample, endSample)
+        if (leadingTrim < minTrimSamples && trailingTrim < minTrimSamples) return TrimResult(samples, ambientNoiseRms)
+        if (endSample <= startSample) return TrimResult(samples, ambientNoiseRms)
+        return TrimResult(samples.copyOfRange(startSample, endSample), ambientNoiseRms)
     }
 }
