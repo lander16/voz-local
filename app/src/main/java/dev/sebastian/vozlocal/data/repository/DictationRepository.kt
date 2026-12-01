@@ -1142,7 +1142,15 @@ class DictationRepository(
                 moonshineEngine.release()
                 whisperEngine.release()
                 _modelLoaded.value = false
-                val result = fastConformerEngine.transcribe(directory, activeSamples, trace)
+                val protectedTerms = dictionaryReplacementSnapshot.get().replacements
+                    .map { it.replacement }
+                    .distinct()
+                val result = fastConformerEngine.transcribe(
+                    directory = directory,
+                    samples = activeSamples,
+                    trace = trace,
+                    protectedTerms = protectedTerms
+                )
                 _modelLoaded.value = true
                 return@inference result
             }
@@ -1416,9 +1424,11 @@ class DictationRepository(
                     val sentence = rawSentences[i].trim()
                     if (sentence.isEmpty() || sentence.endsWith("!")) continue
                     if (sentence.endsWith("?")) {
-                        // The Spanish Moonshine models can emit only the closing mark.
+                        // The Spanish Moonshine/FastConformer models can emit only the closing mark.
                         // Repair an explicit question without guessing new boundaries.
-                        if (MoonshineModels.isMoonshine(modelId.orEmpty()) && '¿' !in sentence) {
+                        if ((MoonshineModels.isMoonshine(modelId.orEmpty()) || FastConformerModels.isFastConformer(modelId.orEmpty())) &&
+                            '¿' !in sentence
+                        ) {
                             rawSentences[i] = "¿$sentence"
                         }
                         continue
@@ -1461,10 +1471,11 @@ class DictationRepository(
             result = textPolishEngine.polish(result, getLanguage(), cleanupMode)
         }
 
-        // Moonshine can end a declarative utterance without punctuation. Only add
+        // Moonshine/FastConformer can end a declarative utterance without punctuation. Only add
         // the final period when the user enabled smart punctuation; do not guess
         // interior commas or change existing closing marks or Whisper output.
-        if (smartPunctuation && MoonshineModels.isMoonshine(modelId.orEmpty()) &&
+        if (smartPunctuation &&
+            (MoonshineModels.isMoonshine(modelId.orEmpty()) || FastConformerModels.isFastConformer(modelId.orEmpty())) &&
             result.lastOrNull()?.isLetterOrDigit() == true
         ) {
             result += "."

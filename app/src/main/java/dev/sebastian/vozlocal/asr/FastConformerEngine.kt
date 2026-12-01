@@ -8,6 +8,8 @@ import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineStream
 import dev.sebastian.vozlocal.fastconformer.FastConformerModels
+import dev.sebastian.vozlocal.fastconformer.SentenceEndRestorer
+import dev.sebastian.vozlocal.fastconformer.SpanishSpokenNumbers
 import dev.sebastian.vozlocal.performance.StopToTextTrace
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -27,7 +29,12 @@ class FastConformerEngine internal constructor(
     private val nativeMutex = Mutex()
     private val busy = AtomicBoolean(false)
 
-    internal suspend fun transcribe(directory: File, samples: FloatArray, trace: StopToTextTrace? = null): String =
+    internal suspend fun transcribe(
+        directory: File,
+        samples: FloatArray,
+        trace: StopToTextTrace? = null,
+        protectedTerms: List<String> = emptyList()
+    ): String =
         withContext(Dispatchers.IO) { nativeMutex.withLock {
             require(samples.isNotEmpty() && samples.all { it.isFinite() && it in -1f..1f })
             busy.set(true)
@@ -44,7 +51,8 @@ class FastConformerEngine internal constructor(
                 }
                 val inference = trace?.begin("fastconformer_inference")
                 try {
-                    current.adapter.transcribe(samples)
+                    val raw = current.adapter.transcribe(samples)
+                    SpanishSpokenNumbers.normalize(raw, protectedTerms)
                 } catch (error: Throwable) {
                     runCatching { closeResident(trace) }.exceptionOrNull()?.let(error::addSuppressed)
                     throw error
@@ -118,7 +126,15 @@ private class SherpaFastConformerAdapter(directory: File) : FastConformerAdapter
         return try {
             stream.acceptWaveform(samples, FastConformerModels.SAMPLE_RATE)
             recognizer.decode(stream)
-            recognizer.getResult(stream).text
+            val result = recognizer.getResult(stream)
+            SentenceEndRestorer.restore(
+                text = result.text,
+                tokens = result.tokens,
+                timestamps = result.timestamps,
+                durations = result.durations,
+                samples = samples,
+                sampleRate = FastConformerModels.SAMPLE_RATE
+            )
         } finally {
             stream.release()
         }

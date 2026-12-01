@@ -74,6 +74,27 @@ class PostProcessingCleanupTest {
     }
 
     @Test
+    fun fastConformerRepairsQuestionMarkAndAddsTrailingPeriodWhenEnabled() = runTest {
+        val r = repo()
+        assertEquals(
+            "¿Cómo estás?",
+            r.postProcessText("cómo estás?", true, true, false, false, modelId = "fastconformer_es_experimental")
+        )
+        assertEquals(
+            "Hola. ¿Cómo estás?",
+            r.postProcessText("hola. cómo estás?", true, true, false, false, modelId = "fastconformer_es_experimental")
+        )
+        assertEquals(
+            "Hola mundo.",
+            r.postProcessText("hola mundo", true, true, false, false, modelId = "fastconformer_es_experimental")
+        )
+        assertEquals(
+            "Hola mundo",
+            r.postProcessText("hola mundo", false, true, false, false, modelId = "fastconformer_es_experimental")
+        )
+    }
+
+    @Test
     fun whisperOutputDoesNotGainFinalPeriod() = runTest {
         val result = repo().postProcessText(
             "hola mundo", true, true, false, false, modelId = "whisper_small"
