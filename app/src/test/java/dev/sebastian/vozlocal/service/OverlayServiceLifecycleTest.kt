@@ -1,7 +1,9 @@
 package dev.sebastian.vozlocal.service
 
 import android.app.Application
+import android.content.Context
 import android.view.View
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.widget.FrameLayout
 import kotlinx.coroutines.Job
@@ -68,5 +70,71 @@ class OverlayServiceLifecycleTest {
             "pasteTextToActiveInput", AccessibilityTarget::class.java, String::class.java
         ).apply { isAccessible = true }.invoke(service, original, "Dictated text")
         assertEquals(false, inserted)
+    }
+
+    @Test fun interruptDetachesAttachedOverlayView() {
+        val service = Robolectric.buildService(DictationAccessibilityService::class.java).get()
+        val windowManager = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val overlay = FrameLayout(service).apply { visibility = View.VISIBLE }
+        val params = WindowManager.LayoutParams(
+            100,
+            100,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            android.graphics.PixelFormat.TRANSLUCENT
+        )
+        windowManager.addView(overlay, params)
+        set(service, "windowManager", windowManager)
+        set(service, "floatingView", overlay)
+        set(service, "floatingLayoutParams", params)
+        set(service, "isOverlayAttached", true)
+
+        service.onInterrupt()
+
+        assertEquals(View.GONE, overlay.visibility)
+        assertEquals(false, get(service, "isOverlayAttached"))
+        assertFalse(overlay.isAttachedToWindow)
+    }
+
+    @Test fun requestDisableServiceCancelsRecordingDetachesOverlayAndClearsRunningState() {
+        val companionField = DictationAccessibilityService::class.java.getDeclaredField("activeInstance")
+            .apply { isAccessible = true }
+        companionField.set(null, null)
+        assertFalse(DictationAccessibilityService.requestDisableService())
+
+        val service = Robolectric.buildService(DictationAccessibilityService::class.java).get()
+        val windowManager = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val overlay = FrameLayout(service).apply { visibility = View.VISIBLE }
+        val params = WindowManager.LayoutParams(
+            100,
+            100,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            android.graphics.PixelFormat.TRANSLUCENT
+        )
+        windowManager.addView(overlay, params)
+        val timer = Job()
+        val processing = Job()
+        set(service, "windowManager", windowManager)
+        set(service, "floatingView", overlay)
+        set(service, "floatingLayoutParams", params)
+        set(service, "isOverlayAttached", true)
+        set(service, "timerJob", timer)
+        set(service, "processingJob", processing)
+        set(service, "isRecording", true)
+
+        companionField.set(null, service)
+        val stateFlow = DictationAccessibilityService::class.java.getDeclaredField("_isServiceRunning")
+            .apply { isAccessible = true }
+            .get(null) as kotlinx.coroutines.flow.MutableStateFlow<Boolean>
+        stateFlow.value = true
+
+        assertTrue(DictationAccessibilityService.requestDisableService())
+        assertFalse(DictationAccessibilityService.isRunning())
+        assertEquals(false, get(service, "isRecording"))
+        assertEquals(false, get(service, "isOverlayAttached"))
+        assertEquals(View.GONE, overlay.visibility)
+        assertTrue(timer.isCancelled)
+        assertTrue(processing.isCancelled)
     }
 }

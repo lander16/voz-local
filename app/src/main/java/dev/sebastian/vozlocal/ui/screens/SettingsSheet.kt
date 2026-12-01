@@ -2,6 +2,7 @@ package dev.sebastian.vozlocal.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -38,6 +39,7 @@ import dev.sebastian.vozlocal.data.model.TranscriptionHistory
 import dev.sebastian.vozlocal.R
 import dev.sebastian.vozlocal.audio.VadMode
 import dev.sebastian.vozlocal.polish.TextPolishEngine.CleanupMode
+import dev.sebastian.vozlocal.service.DictationAccessibilityService
 import dev.sebastian.vozlocal.ui.formatShortDateTime
 import dev.sebastian.vozlocal.ui.theme.*
 import dev.sebastian.vozlocal.ui.viewmodel.MainViewModel
@@ -82,6 +84,7 @@ fun SettingsSheet(
     val vadMode by viewModel.vadMode.collectAsStateWithLifecycle()
     val spokenPunctuationCommands by viewModel.spokenPunctuationCommands.collectAsStateWithLifecycle()
     val deniedPackages by viewModel.deniedPackages.collectAsStateWithLifecycle()
+    val isFloatingServiceRunning by DictationAccessibilityService.isServiceRunning.collectAsStateWithLifecycle()
     val launchableApps by viewModel.launchableApps.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
@@ -607,8 +610,26 @@ fun SettingsSheet(
                         fontWeight = FontWeight.Bold
                     )
                 }
+                OutlinedButton(
+                    onClick = {
+                        if (isFloatingServiceRunning) {
+                            DictationAccessibilityService.requestDisableService()
+                        } else {
+                            context.startActivity(
+                                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        if (isFloatingServiceRunning) "Pause floating bar" else "Enable floating bar in Accessibility",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
                 Text(
-                    "Selected apps never receive the floating mic or text insertion. Banks can still warn whenever an accessibility service is enabled system-wide.",
+                    "Selected apps never receive the floating mic or text insertion. Banks can still warn whenever an accessibility service is enabled system-wide; pause the bar before opening them.",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     lineHeight = 16.sp

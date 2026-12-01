@@ -6,5 +6,6 @@
     android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows"
     android:canRetrieveWindowContent="true"
     android:isAccessibilityTool="false"
+    android:notificationTimeout="100"
     tools:targetApi="s"
     android:description="@string/accessibility_service_description" />

@@ -45,6 +45,9 @@ import dev.sebastian.vozlocal.moonshine.MoonshineModels
 import dev.sebastian.vozlocal.fastconformer.FastConformerModels
 import dev.sebastian.vozlocal.performance.StopToTextTrace
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlin.math.max
 import kotlin.time.Duration.Companion.seconds
@@ -66,6 +69,8 @@ class DictationAccessibilityService : AccessibilityService() {
 
     private lateinit var windowManager: WindowManager
     private var floatingView: FrameLayout? = null
+    private var floatingLayoutParams: WindowManager.LayoutParams? = null
+    private var isOverlayAttached = false
     private var buttonView: FrameLayout? = null
     private var isRecording = false
     private var ownsRecorderSession = false
@@ -254,11 +259,50 @@ class DictationAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun setOverlayVisible(visible: Boolean) {
+        val view = floatingView
+        view?.visibility = if (visible) View.VISIBLE else View.GONE
+        if (!::windowManager.isInitialized || view == null) return
+
+        if (visible) {
+            val params = floatingLayoutParams ?: return
+            if (!isOverlayAttached) {
+                runCatching {
+                    windowManager.addView(view, params)
+                    isOverlayAttached = true
+                }.onFailure { error ->
+                    Log.w(TAG, "Failed to attach floating overlay", error)
+                }
+            }
+        } else {
+            snapAnimator?.cancel()
+            snapAnimator = null
+            if (isOverlayAttached) {
+                runCatching {
+                    windowManager.removeView(view)
+                }.onFailure { error ->
+                    Log.w(TAG, "Failed to detach floating overlay", error)
+                }
+                isOverlayAttached = false
+            }
+        }
+    }
+
+    private fun updateAttachedLayout(layoutParams: WindowManager.LayoutParams) {
+        val view = floatingView ?: return
+        if (!isOverlayAttached || !::windowManager.isInitialized) return
+        runCatching {
+            windowManager.updateViewLayout(view, layoutParams)
+        }.onFailure { error ->
+            Log.w(TAG, "Failed to update floating overlay layout", error)
+        }
+    }
+
     private fun updateFloatingViewVisibility() {
         // The legacy always-visible preference is intentionally ignored: visibility requires a
         // current IME window and a current eligible focused target.
         currentTarget = focusedEligibleTarget()
-        floatingView?.visibility = if (currentTarget != null) View.VISIBLE else View.GONE
+        setOverlayVisible(currentTarget != null)
     }
 
     private fun reevaluateEligibility() {
@@ -269,7 +313,7 @@ class DictationAccessibilityService : AccessibilityService() {
             stopAndDiscardForIneligibleTarget()
             return
         }
-        floatingView?.visibility = if (target != null) View.VISIBLE else View.GONE
+        setOverlayVisible(target != null)
         if (target != null && !isRecording) warmupModelIfNeeded()
     }
 
@@ -298,8 +342,11 @@ class DictationAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        activeInstance = this
+        _isServiceRunning.value = true
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         createFloatingView()
+        FloatingDictationTileService.requestRefresh(this)
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -451,6 +498,7 @@ class DictationAccessibilityService : AccessibilityService() {
             }
         }
 
+        floatingLayoutParams = layoutParams
         updatePanelPositioning(layoutParams)
         clampButtonToSafeArea()
         updatePanelPositioning(layoutParams)
@@ -484,7 +532,7 @@ class DictationAccessibilityService : AccessibilityService() {
                             buttonScreenX = startScreenX + dx
                             buttonScreenY = startScreenY + dy
                             updatePanelPositioning(layoutParams)
-                            windowManager.updateViewLayout(floatingView, layoutParams)
+                            updateAttachedLayout(layoutParams)
                         }
                         return true
                     }
@@ -528,14 +576,14 @@ class DictationAccessibilityService : AccessibilityService() {
                                 addUpdateListener { va ->
                                     buttonScreenX = va.animatedValue as Int
                                     updatePanelPositioning(layoutParams)
-                                    windowManager.updateViewLayout(floatingView, layoutParams)
+                                    updateAttachedLayout(layoutParams)
                                 }
                                 addListener(object : AnimatorListenerAdapter() {
                                     override fun onAnimationEnd(animation: Animator) {
                                         buttonScreenX = targetDockedX
                                         clampButtonToSafeArea()
                                         updatePanelPositioning(layoutParams)
-                                        windowManager.updateViewLayout(floatingView, layoutParams)
+                                        updateAttachedLayout(layoutParams)
                                         getSharedPreferences(FloatingButtonDockPolicy.PREFS_NAME, Context.MODE_PRIVATE).edit()
                                             .putInt(FloatingButtonDockPolicy.PREF_KEY_X, buttonScreenX)
                                             .putInt(FloatingButtonDockPolicy.PREF_KEY_Y, buttonScreenY)
@@ -558,7 +606,6 @@ class DictationAccessibilityService : AccessibilityService() {
         })
 
         updateFloatingViewVisibility()
-        windowManager.addView(floatingView, layoutParams)
     }
 
     private fun stopRecordingUI() {
@@ -1002,7 +1049,17 @@ class DictationAccessibilityService : AccessibilityService() {
         // Do not call stopRecordingUI here: it re-reads eligibility while a loss is being handled.
         stopWaveformAnimation()
         expandedPanel?.visibility = View.GONE
-        floatingView?.visibility = View.GONE
+        setOverlayVisible(false)
+    }
+
+    internal fun disableServiceSelf() {
+        stopAndDiscardForIneligibleTarget()
+        _isServiceRunning.value = false
+        if (activeInstance === this) {
+            activeInstance = null
+        }
+        FloatingDictationTileService.requestRefresh(this)
+        runCatching { disableSelf() }
     }
 
     override fun onInterrupt() {
@@ -1017,10 +1074,15 @@ class DictationAccessibilityService : AccessibilityService() {
         cancelActiveSession()
         clearTarget()
         expandedPanel?.visibility = View.GONE
-        floatingView?.visibility = View.GONE
+        setOverlayVisible(false)
     }
 
     override fun onDestroy() {
+        if (activeInstance === this) {
+            activeInstance = null
+        }
+        _isServiceRunning.value = false
+        FloatingDictationTileService.requestRefresh(this)
         snapAnimator?.cancel()
         snapAnimator = null
         warmupJob?.cancel()
@@ -1035,13 +1097,22 @@ class DictationAccessibilityService : AccessibilityService() {
         clearTarget()
         val prefs = getSharedPreferences(FloatingButtonDockPolicy.PREFS_NAME, Context.MODE_PRIVATE)
         prefs.unregisterOnSharedPreferenceChangeListener(prefListener)
-        if (floatingView != null) {
-            try {
-                windowManager.removeView(floatingView)
-            } catch (e: Exception) {
-                Log.e(TAG, "Error removing floating view", e)
-            }
-        }
+        setOverlayVisible(false)
         super.onDestroy()
+    }
+
+    companion object {
+        @Volatile
+        private var activeInstance: DictationAccessibilityService? = null
+        private val _isServiceRunning = MutableStateFlow(false)
+        val isServiceRunning: StateFlow<Boolean> = _isServiceRunning.asStateFlow()
+
+        fun isRunning(): Boolean = _isServiceRunning.value
+
+        fun requestDisableService(): Boolean {
+            val instance = activeInstance ?: return false
+            instance.disableServiceSelf()
+            return true
+        }
     }
 }
