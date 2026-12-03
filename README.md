@@ -50,13 +50,13 @@ tests, measured cancellation latency, thread-count results, and their limitation
 
 ## ✨ Key Features
 
-- 🎙️ **On-Device Speech Recognition** — Quantized OpenAI Whisper models run locally on Android hardware via JNI C++ bindings (`whisper.cpp`). ARM64 starts from an ARMv8-A compatibility module and can opt into capability-checked dot-product, FP16, and I8MM modules. Unsupported tiers fall back without executing their kernels. Zero cloud APIs or external servers.
-- ⚡ **Focus Warmup & Full-Context Decoding** — Input-focused background pre-warming keeps locally stored models hot in RAM. Transcription currently uses Whisper's default full audio context, avoiding an unmeasured context-truncation tradeoff across short and long utterances.
-- 🎈 **Global Floating Dictation Button** — Accessibility Service + `WindowManager` overlay places an elegant floating microphone button right alongside your traditional keyboard (Gboard, Samsung, SwiftKey). Features persistent screen positioning across reboots, automatic smooth edge-docking animation, and tactile haptic feedback.
-- 🛡️ **Protected Floating Dictation** — The optional accessibility service is not declared as an accessibility tool. A user-managed protected-app list hides the floating button in banks, password managers, and authenticators; banks can still detect that any accessibility service is enabled. Includes an in-app privacy policy and offline guarantee dialog.
+- 🎙️ **On-Device Speech Recognition** — Quantized OpenAI Whisper models run locally on Android hardware via JNI C++ bindings (`whisper.cpp`) with OpenMP disabled (`GGML_OPENMP=OFF`) in favor of a persistent, fast-core-pinned `ggml_threadpool` (`#25`, using `cpu_capacity` topology intersected with the process's allowed cpuset). ARM64 defaults to `Automatic` (`#24`, selecting capability-checked `i8mm` / `fp16` / `dotprod` modules with automatic crash-quarantine fallback to `Compatibility`). Zero cloud APIs or external servers.
+- ⚡ **Focus Warmup & Adaptive Context Decoding** — Input-focused background pre-warming keeps locally stored models hot in RAM. Live dictation uses duration-binned `audio_ctx` with fresh per-decode `whisper_state` isolation (`#23`), tightened greedy decoding caps and `no_timestamps=true` for live clips `<= 30 s` (`#22`) while keeping full-context timestamp-guided decoding for `> 30 s` clips and shared audio files, single-step bilingual `es,en` SOT language detection (`#26`), and native prompt-hallucination retry (`#28`).
+- 🎈 **Global Floating Dictation Button** — Accessibility Service + `WindowManager` overlay places an elegant floating microphone button right alongside your traditional keyboard (Gboard, Samsung, SwiftKey) without replacing it. Features persistent screen positioning across reboots, smooth edge-docking animation, cursor-aware mid-sentence capitalization (`#30`), overlay attach/detach only while visible (`#32`), and tactile haptic feedback.
+- 🛡️ **Protected Floating Dictation** — The optional accessibility service is not declared as an accessibility tool (`android:isAccessibilityTool="false"`, `android:notificationTimeout="100"`). A user-managed protected-app list hides the floating button in banks, password managers, and authenticators, and a one-tap **`VozLocal Bar` Quick Settings tile** plus **Settings Pause/Enable button** (`disableSelf()`, `#33`) lets you toggle the service cleanly before opening sensitive apps. Includes an in-app privacy policy and offline guarantee dialog.
 - 📁 **Shared Audio File & History Export** — Receives shared voice notes/recordings via Android `SEND` intents, and provides one-tap export of your complete transcription archive to Markdown/Text via the Android Sharesheet.
 - 🗣️ **Intelligent Spoken Punctuation** — Converts vocalized punctuation commands in Spanish and English (e.g., *"punto", "coma", "abrir/cerrar interrogación", "nueva línea", "nuevo párrafo"*) with clean forward/backward symbol attachment.
-- 🧹 **Local Text Cleanup Modes** — Pure-Kotlin rule-based engine strips safe filler vocalizations ("um", "uh", "euh", "ähm"…), collapses repeated tokens, and applies capitalization/punctuation. Minimal, Balanced (default), and Aggressive modes.
+- 🧹 **Local Text Cleanup & Adaptive VAD** — Pure-Kotlin rule-based engine strips safe filler vocalizations ("um", "uh", "euh", "ähm"…), removes explicit self-correction restarts (`SelfCorrectionCleaner`, `#30`), collapses repeated tokens, and applies capitalization/punctuation across Minimal, Balanced (default), and Aggressive modes. Optional Silero VAD uses **Adaptive VAD (`Auto` / `Always` / `Off`)** (`#31`): `Auto` skips VAD on clean live clips `< 15 s` and enables it for `>= 15 s`, shared files, or noisy audio (`ambientNoiseRms >= 0.012`).
 - 🎨 **Adaptive Material 3 UI & Semantic Contrast** — Full Light and Dark theme support adhering to WCAG AAA contrast guidelines, `AnimatedContent` tab transitions, dynamic audio waveform visualizer, spring-scale micro-interactions, and live transcription canvas.
 
 ---
@@ -95,9 +95,10 @@ VozLocal System Architecture (v2)
 ┌─────────▼──────────────────────────▼──────────────────────────────▼─────────┐
 │                   WhisperEngine (com.whispercpp.whisper.WhisperContext)      │
 │                  - Single-thread executor (JNI constraint)                   │
-│                  - WhisperLib.fullTranscribeWithParams() — language hint,    │
-│                    full audio context, temperature fallback, and noTimestamps │
-│                  - adaptive thread count with Tensor G3 & 8+ core optimization│
+│                  - WhisperLib.fullTranscribeWithParams() — duration-binned   │
+│                    audio_ctx, per-decode whisper_state, single-step es,en    │
+│                    SOT language choice, and prompt-hallucination retry       │
+│                  - Persistent fast-core-pinned ggml_threadpool (OpenMP off)  │
 │                  - Cleaner-based backstop cleanup (no finalize()/runBlocking)│
 └──────────────────────────────────┬──────────────────────────────────────────┘
                                    │
@@ -152,8 +153,8 @@ removed; its saved value cannot bypass the requirement.
 | **Language** | Kotlin 2.2.10 & C++ (JNI, vendored whisper.cpp) |
 | **UI Framework** | Jetpack Compose (Material 3, BOM 2024.09.00) |
 | **Architecture** | MVVM, Kotlin Coroutines, `StateFlow`, process-scoped singletons |
-| **STT Engine** | `whisper.cpp` (q8_0 / q5_1 / q5_0 GGML quantization, runtime-selected ARM CPU modules, adaptive multi-core threading) |
-| **Text Cleanup** | Local rule-based Kotlin engine (`TextPolishEngine`) — Minimal / Balanced / Aggressive modes, Spanish orthography normalization, pure Kotlin, zero latency |
+| **STT Engine** | `whisper.cpp` (q8_0 / q5_1 / q5_0 GGML quantization, `Automatic` default ARM CPU backend, `GGML_OPENMP=OFF`, cpuset-pinned `ggml_threadpool`), `Moonshine` (int8), `FastConformer Spanish` (`sherpa-onnx` int8 CTC) |
+| **Text Cleanup** | Pure-Kotlin cleanup (`TextPolishEngine`, `SelfCorrectionCleaner` — Minimal / Balanced / Aggressive), Adaptive Silero VAD (`Auto` / `Always` / `Off`), and FastConformer Spanish `SentenceEndRestorer` + `SpanishSpokenNumbers` ITN |
 | **Persistence** | Room 2.7.0 (version 2, with stub `MIGRATION_1_2`, no destructive fallback) |
 | **Audio Capture** | `AudioRecord` API (16 kHz mono PCM, `VOICE_RECOGNITION` source) |
 | **Audio Decoding** | `MediaCodec` + `MediaExtractor`; drains output EOS, handles decoder PCM format changes, downmixes channels, and resamples to 16 kHz |
@@ -179,20 +180,26 @@ experimental model download.
 option based on NVIDIA's `stt_es_fastconformer_hybrid_large_pc`, exported to ONNX by
 OpenVoiceOS and distributed as an int8 CTC derivative by krut42. The model option
 shows attribution and the [CC BY 4.0 license](https://creativecommons.org/licenses/by/4.0/).
-It runs locally through the pinned sherpa-onnx runtime. Quality and latency remain
-experimental; no accuracy or speed advantage is claimed, and it is never selected
-automatically. See [issue #21](https://github.com/lander16/voz-local/issues/21).
+It runs locally through the pinned sherpa-onnx runtime, paired with pause-RMS
+sentence-end punctuation restoration (`SentenceEndRestorer`), deterministic
+Spanish spoken-number inverse text normalization (`SpanishSpokenNumbers`,
+respecting custom dictionary `protectedTerms`), and Smart Punctuation `¿` /
+trailing-period repair (`#27`, `#20`, `#21`). Quality and sustained real-corpus
+accuracy remain experimental, and it is never selected automatically.
 
 Choose Spanish explicitly (not automatic language detection). This integration
 supports complete-clip live dictation without incremental
 previews, shared-file transcription or Whisper calibration. Cancelling discards the result; because the SDK has no native
 abort, another request may need to wait for the background computation to finish.
 No extra accessibility permissions are added.
-With Smart Punctuation enabled, Moonshine dictation adds a final period when its
-output ends in a word or number, while preserving any punctuation the model
-already supplied. It also pairs an explicit Spanish closing question mark with
-a missing opening ¿. This does not infer commas or sentence boundaries within
-an utterance. Spoken punctuation commands remain a separate opt-in setting.
+With Smart Punctuation enabled, Moonshine and FastConformer dictation adds a final
+period when output ends in a word or number while preserving any punctuation the
+model already supplied, and pairs an explicit Spanish closing question mark with a
+missing opening `¿`. FastConformer additionally uses token timestamps and 20 ms
+inter-word frame RMS (`< 0.004`) to restore missing interior periods (`>= 100 ms`
+before capitalized non-acronym words, `>= 550 ms` before lowercase non-function words)
+and normalizes spoken Spanish numbers, times, dates, currencies, percentages, and
+digit runs before delivery. Spoken punctuation commands remain a separate opt-in setting.
 
 Initial [Pixel screening](docs/validation/2026-09-21-moonshine/README.md) found lower
 complete-clip inference latency, but representative accuracy, sustained performance
@@ -216,7 +223,7 @@ and real-time streaming remain unverified. See the [integration plan](docs/moons
 
 The sizes above are approximate download sizes, not RAM estimates. VozLocal does not publish universal accuracy percentages or speed multipliers: meaningful results require a named corpus, device, native backend, thread count, thermal state, and decoding configuration.
 
-> **Model integrity**: downloads use unique `.part` files, transport-length and model-size checks, atomic replacement, and pinned SHA-256 digests. The current Hugging Face URLs still use mutable `/resolve/main/` paths; digest verification protects the expected bytes, but pinning each URL to an immutable repository revision remains future hardening work.
+> **Model integrity**: downloads use unique `.part` files, transport-length and model-size checks, atomic replacement, pinned SHA-256 digests, and immutable Hugging Face commit revisions (`5359861c739e955e79d9a303bcbc70fb988958b1` for Whisper models and `9ffd54a1e1ee413ddf265af9913beaf518d1639b` for Silero VAD; `#30`).
 
 ---
 
@@ -227,18 +234,18 @@ acceleration roadmap, see [Performance.md](Performance.md).
 
 VozLocal optimizes for complete, accurate local transcription before micro-latency:
 
-- **Multi-core CPU threading optimization** — `WhisperCpuConfig` dynamically discovers high-performance CPU cores by parsing `/sys/devices/system/cpu/` and `/proc/cpuinfo`. It safely allocates up to 5 performance cores on modern 8+ core and 9-core mobile SoCs (such as the Pixel 8 Pro Tensor G3: 1x Cortex-X3 + 4x Cortex-A715) while reserving CPU budget for audio recording and UI threads. Thread allocation also scales by active model size, with configurable JVM override (`-Dvozlocal.whisper.threads=N`).
-- **Capability-checked ARM modules** — ARM64 has an ARMv8-A compatibility module plus optional dot-product, FP16/dot-product, and I8MM modules. Native HWCAP checks select a supported tier before its kernels run; a persisted startup sentinel restores compatibility mode after an interrupted optimized probe.
+- **Multi-core CPU threading optimization** — `WhisperCpuConfig` dynamically discovers core capacities via `/sys/devices/system/cpu/cpu*/cpu_capacity` (with `/proc/cpuinfo` and `cpufreq` fallback) to classify performance/prime cores cleanly (`4E+4P+1X`, `fast_mask=0x1f0` on Tensor G3). Native execution disables OpenMP (`GGML_OPENMP=OFF`) and attaches a persistent, paused-between-decodes `ggml_threadpool` pinned via `sched_setaffinity` intersected with the process's allowed cpuset (`#25`), with unpinned `CPU_COUNT` clamping as a fallback and JVM thread override support (`-Dvozlocal.whisper.threads=N`).
+- **Capability-checked ARM modules** — ARM64 defaults to `Automatic` (`#24`), using native HWCAP checks to load I8MM, FP16/dot-product, dot-product, or baseline ARMv8-A modules. A synchronous startup sentinel quarantines interrupted optimized probes back to `Compatibility` across process restarts.
 - **Input-focus model warmup & GGML graph pre-warming** — `DictationAccessibilityService` warms the active model after an allowed text input gains focus. `WhisperEngine` also performs a bounded dry run to allocate graph memory and touch model/kernel pages. The improvement and thermal cost are device-dependent and must be measured rather than described as zero latency.
 - **Smart `onTrimMemory` keep-alive & eviction policy** — `VozLocalApp` monitors Android system memory pressure (`ComponentCallbacks2.onTrimMemory`). Under moderate pressure, the native model remains permanently pinned in RAM; under critical system memory emergencies (`TRIM_MEMORY_COMPLETE`), idle models are gracefully unloaded to protect the accessibility service from being killed, automatically reloading and pre-warming as soon as an input field is focused.
-- **Robust timestamp-guided segmentation** — Live dictation retains standard Whisper timestamp tokens (`noTimestamps = false`) across the full 30-second context window. This ensures long dictations (>8s) are seamlessly decoded across segment boundaries without cutting off speech, while multi-temperature fallback (`temperatureInc = 0.2f`) automatically breaks out of repetition loops.
+- **Adaptive context, decoding caps & prompt guard** — Live Whisper dictation allocates a fresh per-decode `whisper_state` with duration-binned `audio_ctx` (`<= 8 s` capped at `<= 512`, `> 8 s` up to `1500` for non-`tiny` models; `#23`), `greedy.best_of = 1`, `suppress_nst = true`, capped temperature fallback (`-0.8` with `+1.0` step, `#22`), `no_timestamps = true` for `<= 30 s`, single-step `es,en` SOT candidate language choice (`#26`), and native prompt-hallucination detection with clean promptless retry (`#28`). Live clips `> 30 s` and shared audio keep full-context timestamp-guided decoding.
 - **Hallucination & loop collapse post-filtering** — `HallucinationFilter` automatically detects and collapses pathological word loops ("no no no...") and multi-word phrase loops ("ustedes como ven...") before text is committed.
 - **Long-file coherence** — Shared audio uses timestamps, multi-window decoding, and previous decoder context rather than treating every Whisper window as unrelated speech.
 - **Measurable comparisons** — The `benchmark` package provides deterministic Unicode-aware WER/CER scoring and records model, quantization, threads, VAD, timing, real-time factor, optional memory, and thermal status. Catalog labels expose factual model attributes; measured rankings require explicit benchmark provenance.
 
 ### Pixel 8 Pro measurements
 
-These measurements are local engineering observations, not universal model rankings. They used a Pixel 8 Pro (Tensor G3), the app's Automatic ARM backend, five threads for Small, Spanish decoding, the current full-context live parameters, and a fixed 10-second excerpt from `app/src/test/resources/test_audio_2min.ogg`. Battery Saver was off and Android reported thermal status `NONE`.
+These earlier measurements are local engineering observations, not universal model rankings. They used a Pixel 8 Pro (Tensor G3), the app's Automatic ARM backend, five threads for Small, Spanish decoding, full-context live parameters, and a fixed 10-second excerpt from `app/src/test/resources/test_audio_2min.ogg`. Battery Saver was off and Android reported thermal status `NONE`.
 
 | Model / quantization | Runs | Inference time | Real-time factor | Observed output |
 |---|---:|---:|---:|---|
@@ -248,7 +255,20 @@ These measurements are local engineering observations, not universal model ranki
 
 On this narrow workload, Small q8_0 reduced median inference latency by about **45%** relative to Small q5_1 despite its larger file. This is plausible because quantization formats exercise different ARM kernels and memory/compute tradeoffs; a smaller model file does not guarantee faster inference. The excerpt has no hand-verified reference transcript, so its output difference is evidence to expand accuracy testing, not a WER claim. The phone was at low charge during the compact paired experiment, and a preceding compatibility-backend pass showed q8_0 can trigger a slow decoder-fallback outlier. Promotion therefore requires the longer validation matrix below.
 
-For the next controlled evaluation, use multiple clean/noisy Spanish clips and a hand-verified reference; alternate model order; record native encode/decode timing, transcript hashes, WER/CER, memory, battery temperature, and thermal state; then repeat the full ~100.65-second fixture and a 10–20-minute sustained workload. Small q8_0 is the leading Pixel candidate, while Small q5_1 remains valuable where storage/RAM are tighter or until broader accuracy and fallback-tail latency are measured.
+#### Pixel 8 Pro optimization validation (December 2026)
+
+Isolated validation runs (`dev.sebastian.vozlocal.validation`, Android 17, `AUTOMATIC` -> `tier=i8mm`, `pool_mask=0xf0` / 4 pinned threads in `0-7` foreground cpuset, `thermalStatus=0`, Battery Saver off) verified [#22](https://github.com/lander16/voz-local/issues/22), [#23](https://github.com/lander16/voz-local/issues/23), [#24](https://github.com/lander16/voz-local/issues/24), [#25](https://github.com/lander16/voz-local/issues/25), [#26](https://github.com/lander16/voz-local/issues/26), and [#28](https://github.com/lander16/voz-local/issues/28) on public-domain `jfk.wav` slices (`4s`, `11s`, `35s`) using alternating BASE (`audio_ctx=0`) / OPT (dynamic `audio_ctx` + live caps) passes:
+
+| Model / quantization | Clip (`audio_ctx`) | Optimized median | Baseline median | Speedup | Notes |
+|---|---|---:|---:|---:|---|
+| Small q5_1 (`ae85e4a9...`) | `jfk_4s` (`448`) | 1,906.0 ms | 6,805.4 ms | **3.57×** | Accurate output (`ok=true`); cold 4s `1,851.3 ms` after warmup |
+| Small q5_1 | `jfk_11s` (`1216`) | 5,939.5 ms | 7,674.2 ms | **1.29×** | Bilingual `es,en` SOT detection took `15.8 ms` (`en`) and `13.1 ms` on 10s Spanish `speech.f32` (`es`, `5,795.2 ms` total) |
+| Small q5_1 | `jfk_35s` (`0`) | 21,235.0 ms | — | — | Full multi-window `> 30s` path (`no_timestamps=false`, `ok=true`) |
+| Small q8_0 (`49c8fb02...`) | `jfk_4s` (`448`) | 2,049.3 ms | 2,698.1 ms | **1.32×** | Round 2 warm `1,033.8 ms`; `i8mm` accelerates `q8_0` above `q5_1` |
+| Small q8_0 | `jfk_11s` (`1216`) | 2,108.7 ms | 2,691.1 ms | **1.28×** | Stable across alternating rounds (`ok=true`) |
+| Small q8_0 | `jfk_35s` (`0`) | 6,163.0 ms | — | — | ~5.7× real-time multi-window decode (`ok=true`) |
+
+For the next controlled evaluation, use multiple clean/noisy Spanish clips and a hand-verified reference; alternate model order; record native encode/decode timing, transcript hashes, WER/CER, memory, battery temperature, and thermal state; then repeat the full ~100.65-second fixture and a 10–20-minute sustained workload. Small q8_0 is the leading Pixel candidate, while Small q5_1 remains valuable where storage/RAM are tighter or until broader accuracy and fallback-tail latency are measured (`#2`, `#29`).
 
 ---
 
@@ -326,16 +346,16 @@ A "Skip Setup & Explore App" option is provided; if you skip, a persistent banne
 
 ### 2. Live Voice Dictation
 1. Open the **Dictate** tab.
-2. (Optional) Pick a language (Spanish, English, etc.) — explicit language skips Whisper's auto-detect overhead.
+2. (Optional) Pick a language (Spanish, English, **Spanish / English** (`es,en`) bilingual mode, etc.) — explicit language skips full auto-detect overhead while `es,en` uses single-step SOT candidate selection (`#26`).
 3. Tap the large circular microphone to start. The pulse aura, live waveform, and timer will all light up.
 4. Tap the mic (or the stop icon) to finish. The transcript is auto-saved locally and can be copied or shared from the app.
 
 ### 3. Using the Global Floating Assistant
-1. Enable **VozLocal Floating Dictation** in Android's *Accessibility Settings*.
+1. Enable **VozLocal Floating Dictation** in Android's *Accessibility Settings* (you can also add the **`VozLocal Bar`** Quick Settings tile or use **Settings → Pause/Enable** for one-tap disabling via `disableSelf()`, `#33`).
 2. In **Settings → Floating assistant**, add banks, password managers, authenticators, and payment apps to **Protect sensitive apps**.
 3. Open a permitted app (WhatsApp, Gmail, Chrome, Notes).
-4. Tap an allowed text field and open the on-screen keyboard — the floating mic appears. Closing the keyboard or leaving the eligible field hides it.
-5. Tap the floating mic to dictate; text is inserted through `ACTION_SET_TEXT` only into the original eligible field. Leaving the target or dismissing the keyboard cancels the overlay session and discards ongoing capture. Use in-app dictation when no on-screen keyboard is available.
+4. Tap an allowed text field and open the on-screen keyboard — the floating mic attaches cleanly and detaches when hidden (`#32`).
+5. Tap the floating mic to dictate; text is inserted through `ACTION_SET_TEXT` only into the original eligible field, with cursor-aware mid-sentence capitalization (`#30`). Leaving the target or dismissing the keyboard cancels the overlay session and discards ongoing capture. Use in-app dictation when no on-screen keyboard is available.
 
 ### 4. Transcribing Shared Audio Files
 1. In WhatsApp, Voice Memos, or Files, tap **Share** on any audio file (`.wav`, `.mp3`, `.m4a`, `.ogg`).
@@ -348,9 +368,10 @@ A "Skip Setup & Explore App" option is provided; if you skip, a persistent banne
 
 ### 6. Settings
 - **Appearance** — Light, Dark, or System. ("System" follows the OS setting via `isSystemInDarkTheme()` inside `MyApplicationTheme`.)
-- **Language** — the same set as in the Dictate tab.
-- **Post-processing** — Smart pause correction, auto-capitalization, dictionary, local cleanup mode (Minimal / Balanced / Aggressive), spoken punctuation commands, and optional VAD. The VAD model downloads only when you explicitly request it. These settings are persisted to SharedPreferences.
-- **Overlay** — show the floating button only on text fields and select sensitive apps where it must never appear.
+- **Language** — the same set as in the Dictate tab (including `es,en`).
+- **Post-processing** — Smart pause correction, auto-capitalization, dictionary, local cleanup mode (Minimal / Balanced / Aggressive) with self-correction cleanup (`#30`), spoken punctuation commands, and **Adaptive Silero VAD (`Auto` / `Always` / `Off`)** (`#31`). The VAD model downloads only when you explicitly request it.
+- **Overlay** — One-tap Pause/Enable (`disableSelf()`, `#33`), show the floating button only on active text fields, and select sensitive apps where it must never appear.
+- **Advanced engine** — `Automatic` (default) vs. `Compatibility` ARM CPU backend (`#24`) and optional per-device CPU thread calibration.
 - **History & Data Management** — opt-out of saving transcripts, cap history limit, or one-tap export your entire transcription history to Markdown/Text via the Android sharesheet.
 - **Privacy & Security** — view the in-app "Privacy Policy & Offline Guarantee" modal dialog confirming zero cloud telemetry and local model execution.
 - **Done** — closes the sheet (settings are saved instantly on toggle).
@@ -426,7 +447,7 @@ VozLocal is architected from inception for complete local sovereignty, zero clou
 - **Air-gapped operation**: Turn on Airplane Mode after downloading a speech model and VozLocal will operate indefinitely at 100% functionality. Network access is utilized exclusively for user-initiated model weight downloads.
 
 ### 2. Optional Accessibility Service
-- **Purpose**: VozLocal offers user-triggered voice typing through an optional floating microphone. It is declared with `android:isAccessibilityTool="false"`; do not represent this app as an accessibility aid unless its purpose and Play Console declarations genuinely meet that policy category.
+- **Purpose**: VozLocal offers user-triggered voice typing through an optional floating microphone. It is declared with `android:isAccessibilityTool="false"` and `android:notificationTimeout="100"` (`#32`), attaches its `TYPE_ACCESSIBILITY_OVERLAY` window only while shown, and exposes one-tap pausing via Quick Settings (**VozLocal Bar**) or **Settings → Pause** (`disableSelf()`, `#33`); do not represent this app as an accessibility aid unless its purpose and Play Console declarations genuinely meet that policy category.
 - **Banking-app limitation**: A protected-app list prevents overlay display, recording, field-content reads, and insertion in selected apps. Android and bank security software can still detect an enabled accessibility service, so users must disable the service entirely if their bank requires it. Hiding the button does not remove accessibility capabilities or guarantee that bank or Play Protect warnings disappear.
 - **Pixel 8 Pro / Nu validation (September 8, 2026)**: Nu rejected a locally packaged build that used Android's debug certificate. Nu accepted the optimized build signed with the VozLocal upload certificate with the accessibility service both disabled and enabled. A temporary same-certificate build with the service removed also worked, so the controlled result identified the certificate—not the service declaration or enabled state—as the differentiator in this environment. This is one device/app-version observation, not a guarantee for other banks, devices, certificates, or future Nu releases.
 - **Strict Scope of Operation**:
@@ -463,40 +484,16 @@ feature, architecture, privacy, and performance sections above.
 
 ### Performance and accuracy
 
-1. **Reproducible device benchmark mode** — Disable normal startup preload during
-   measurement; accept model, backend, thread, clip, and iteration arguments; and
-   export structured load, warmup, encode, decode, fallback, memory, energy, and
-   thermal results.
-2. **Representative transcription corpus** — Add hand-verified clean/noisy
-   Spanish, names and numbers, code-switched speech, short utterances, 30-second
-   boundary cases, and sustained recordings. Use normalized WER/CER plus manual
-   review of substantive differences.
-3. **Complete Small q8_0 validation** — Repeat the promising Pixel 8 Pro result
-   across the full corpus, alternating q8_0/q5_1 order and measuring p50/p95,
-   decoder-fallback outliers, memory, battery temperature, and sustained load
-   before changing any default.
-4. **Opt-in local calibration** — Select backend tier and thread count per device,
-   model, quantization, and workload. Invalidate saved profiles after native-build
-   or model-checksum changes and always retain Compatibility mode.
-5. **Guarded short-dictation path** — Re-evaluate duration-binned audio contexts
-   with a full-context retry for empty, repetitive, low-confidence, or apparently
-   truncated output. Long and shared audio must keep timestamp-guided decoding.
-6. **Native timing and fallback telemetry** — Expose whisper.cpp encode/decode and
-   sampling timings locally, including fallback count and temperature steps,
-   without storing transcript text in release diagnostics.
-7. **Warmup and sustained-load tuning** — Separate load, warmup, and inference
-   costs; avoid warming a model that will be replaced; and compare burst versus
-   long-file thread policies under controlled thermal conditions.
-8. **Larger-model acceleration experiments** — Evaluate GPU/Vulkan support, more
-   compressed Turbo variants, and vetted Spanish-fine-tuned Small checkpoints as
-   opt-in alternatives with explicit compatibility and WER/CER gates.
+1. **Reproducible device benchmark mode & full telemetry** (`#1`, `#8`) — Disable normal startup preload during measurement; export structured load, warmup, encode, decode, fallback, memory, energy, and thermal results locally without storing transcript text in release diagnostics.
+2. **Representative transcription corpus & Small q8_0 promotion** (`#2`, `#29`) — Add hand-verified clean/noisy Spanish clips, names and numbers, code-switched speech, 30-second boundary cases, and sustained workloads; alternate `q8_0`/`q5_1` order with WER/CER gates before promoting `whisper_small` (`q8_0`) to default.
+3. **FastConformer Spanish real-corpus validation** (`#20`, `#21`) — Measure sustained latency, WER/CER, and pause-RMS + ITN precision on representative Spanish speech (and evaluate Parakeet TDT-CTC 110M English separately if desired, `#27`).
+4. **Non-Pixel SoC threadpool verification** (`#25`) — Verify `cpu_capacity` classification and cpuset-intersected `ggml_threadpool` pinning on Snapdragon Oryon / HyperOS devices.
+5. **Opt-in local calibration & sustained-load tuning** (`#3`, `#5`) — Separate load, warmup, and inference costs; avoid warming a model that will be replaced; and tune burst vs. long-file thread policies under controlled thermal conditions.
+6. **Audio pipeline & larger-model experiments** (`#4`, `#7`, `#9`, `#10`, `#11`) — Measure end-to-end resampling/trimming/VAD impact and bounded audio memory, replace linear audio downsampling with windowed-sinc resampling, prototype Vulkan GPU compute (`#10`), and explore opt-in bounded incremental previews (`#9`).
 
 ### Platform and project quality
 
-- Pin model download URLs to immutable Hugging Face revisions in addition to the
-  existing SHA-256 verification.
-- Replace linear audio downsampling with a streaming band-limited/windowed-sinc
-  resampler and measure its recognition effect.
+- Resolve recurring banking-app compatibility findings (`#19`, Play Protect / distribution channel investigation) alongside scoped field checks (`#13`, `#15`).
 - Add a foreground service for user-initiated recording with the screen off.
 - Add window-size-class layouts for tablets and foldables.
 - Add Detekt, ktlint, and continuous-integration checks.
