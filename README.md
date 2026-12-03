@@ -30,9 +30,10 @@ and clip-length range (under 25 seconds or longer). Other requests retain the
 safe default policy. This is experimental: one matching clip does not prove
 accuracy across languages or guarantee a speedup. No calibration runs at startup.
 
-See [performance implementation and validation status](Performance-Implementation-Plan.md)
-for remaining device experiments. Benchmark infrastructure and passing unit tests
-must not be confused with measured Pixel performance improvements.
+See [Performance.md](Performance.md) and [GitHub Issues](https://github.com/lander16/voz-local/issues)
+for measurement methodology, promotion gates, and remaining device experiments.
+Benchmark infrastructure and passing unit tests must not be confused with measured
+Pixel performance improvements.
 The [Pixel validation guide](Pixel-Validation.md) includes reproducible isolated
 tests, measured cancellation latency, thread-count results, and their limitations.
 
@@ -54,7 +55,7 @@ tests, measured cancellation latency, thread-count results, and their limitation
 - ⚡ **Focus Warmup & Adaptive Context Decoding** — Input-focused background pre-warming keeps locally stored models hot in RAM. Live dictation uses duration-binned `audio_ctx` with fresh per-decode `whisper_state` isolation (`#23`), tightened greedy decoding caps and `no_timestamps=true` for live clips `<= 30 s` (`#22`) while keeping full-context timestamp-guided decoding for `> 30 s` clips and shared audio files, single-step bilingual `es,en` SOT language detection (`#26`), and native prompt-hallucination retry (`#28`).
 - 🎈 **Global Floating Dictation Button** — Accessibility Service + `WindowManager` overlay places an elegant floating microphone button right alongside your traditional keyboard (Gboard, Samsung, SwiftKey) without replacing it. Features persistent screen positioning across reboots, smooth edge-docking animation, cursor-aware mid-sentence capitalization (`#30`), overlay attach/detach only while visible (`#32`), and tactile haptic feedback.
 - 🛡️ **Protected Floating Dictation** — The optional accessibility service is not declared as an accessibility tool (`android:isAccessibilityTool="false"`, `android:notificationTimeout="100"`). A user-managed protected-app list hides the floating button in banks, password managers, and authenticators, and a one-tap **`VozLocal Bar` Quick Settings tile** plus **Settings Pause/Enable button** (`disableSelf()`, `#33`) lets you toggle the service cleanly before opening sensitive apps. Includes an in-app privacy policy and offline guarantee dialog.
-- 📁 **Shared Audio File & History Export** — Receives shared voice notes/recordings via Android `SEND` intents, and provides one-tap export of your complete transcription archive to Markdown/Text via the Android Sharesheet.
+- 📁 **Shared Audio File & History Export** — Receives shared voice notes/recordings via Android `SEND` intents, and provides one-tap export of your recent transcription archive to Markdown/Text via the Android Sharesheet (full-archive export without the 200-row cap is tracked in GitHub Issues).
 - 🗣️ **Intelligent Spoken Punctuation** — Converts vocalized punctuation commands in Spanish and English (e.g., *"punto", "coma", "abrir/cerrar interrogación", "nueva línea", "nuevo párrafo"*) with clean forward/backward symbol attachment.
 - 🧹 **Local Text Cleanup & Adaptive VAD** — Pure-Kotlin rule-based engine strips safe filler vocalizations ("um", "uh", "euh", "ähm"…), removes explicit self-correction restarts (`SelfCorrectionCleaner`, `#30`), collapses repeated tokens, and applies capitalization/punctuation across Minimal, Balanced (default), and Aggressive modes. Optional Silero VAD uses **Adaptive VAD (`Auto` / `Always` / `Off`)** (`#31`): `Auto` skips VAD on clean live clips `< 15 s` and enables it for `>= 15 s`, shared files, or noisy audio (`ambientNoiseRms >= 0.012`).
 - 🎨 **Adaptive Material 3 UI & Semantic Contrast** — Full Light and Dark theme support adhering to WCAG AAA contrast guidelines, `AnimatedContent` tab transitions, dynamic audio waveform visualizer, spring-scale micro-interactions, and live transcription canvas.
@@ -99,7 +100,7 @@ VozLocal System Architecture (v2)
 │                    audio_ctx, per-decode whisper_state, single-step es,en    │
 │                    SOT language choice, and prompt-hallucination retry       │
 │                  - Persistent fast-core-pinned ggml_threadpool (OpenMP off)  │
-│                  - Cleaner-based backstop cleanup (no finalize()/runBlocking)│
+│                  - Explicit release() teardown on dedicated dispatcher       │
 └──────────────────────────────────┬──────────────────────────────────────────┘
                                    │
 ┌──────────────────────────────────▼──────────────────────────────────────────┐
@@ -203,7 +204,7 @@ digit runs before delivery. Spoken punctuation commands remain a separate opt-in
 
 Initial [Pixel screening](docs/validation/2026-09-21-moonshine/README.md) found lower
 complete-clip inference latency, but representative accuracy, sustained performance
-and real-time streaming remain unverified. See the [integration plan](docs/moonshine-experiment-plan.md),
+and real-time streaming remain unverified. See
 [Pixel integration checks](docs/validation/2026-09-22-moonshine-integration/README.md),
 [findings](Performance.md) and [issue #11](https://github.com/lander16/voz-local/issues/11).
 

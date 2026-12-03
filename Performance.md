@@ -346,8 +346,8 @@ or a measured advantage over Whisper. The PCM API permits reusing VozLocal's
 recording path. `stopStream` flushes final transcription; cancellation latency
 and safe native ownership still require explicit validation.
 
-The [experiment plan](docs/moonshine-experiment-plan.md) defines artifact checks,
-an isolated validation runner, paired Pixel measurements and opt-in promotion
+The [Moonshine screening report](docs/validation/2026-09-21-moonshine/README.md) defines artifact checks,
+the isolated validation runner, paired Pixel measurements, and promotion
 gates. Track execution in [#11](https://github.com/lander16/voz-local/issues/11),
 with representative accuracy dependent on [#2](https://github.com/lander16/voz-local/issues/2).
 Publisher WER and model-size claims must not be substituted for local accuracy,
@@ -460,6 +460,19 @@ what graph partitions actually delegate on the Pixel 8 Pro. Compare it against
 the CPU Whisper reference using the same corpus and acceptance gates. Stop the
 project if fallback-heavy execution, accuracy loss, model size, startup, or
 maintenance cost outweighs sustained-latency/energy benefits.
+
+## Promotion gates & validation protocol
+
+- **Implemented vs. device evidence vs. acceptance complete:** Distinguish code landing (`Implemented`), isolated Pixel measurements (`Device evidence`), and full corpus/multi-run promotion readiness (`Acceptance complete`).
+- **Cold-state separation:** Distinguish native-context cold (fresh `WhisperContext` / ONNX session with OS page cache warm) from OS filesystem/page-cache cold and cold app startup. Never compare cold runs and warmed runs as equivalent.
+- **Corpus & trial minimums:** Require `>= 30` consented or verifiably licensed Spanish clips plus an English regression set covering 1–3 s, 5–15 s, 25–35 s, and 60–120 s (immediate speech onset, quiet endings, ambient noise, proper names, numbers, regional accents, code-switching, silence, and intentional repetitions). Screen with `>= 10` warm repetitions per finalist, validate finalists with `>= 30` alternating repetitions plus a second-day repeat and a 10–20-minute sustained workload, and keep Battery Saver off with thermal/charging state recorded.
+- **Quantitative promotion gates (to change a default model or backend):**
+  - At least **15%** median Stop-to-result latency improvement.
+  - At most **10%** p95 latency regression and no increase in failure/timeout rate.
+  - At most **0.5 percentage points** absolute word-count-weighted corpus WER regression (never unweighted per-clip averages), plus manual semantic review of names, numbers, omissions, repetitions, and meaning.
+  - Energy and peak resident memory within the measured device budget (reported as unavailable unless directly measured).
+- **Streaming engine comparison rule:** Never compare a streaming engine's final post-stop `stopStream()` call to Whisper's whole-clip inference as a compute speedup; report total streaming compute and Stop-to-final-result latency separately.
+- **Moonshine runtime caveats:** Upstream `stopStream` flushes/finalizes rather than natively aborting (hard abort would require disposable-process isolation); CRC32C pins verify integrity only, so retain SHA-256 manifests (`download.moonshine.ai` CDN is canonical because the older Hugging Face mirror omits streaming assets).
 
 ## Reporting rules
 

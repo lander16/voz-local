@@ -7,11 +7,9 @@ exists. The vendored whisper.cpp subtree has its own instructions.
 
 - Use GitHub Issues for executable work: scope, checklists, dependencies, progress,
   blockers, decisions, and retained validation evidence.
-- Keep `Issues-Implementation-Plan.md` and `Performance-Implementation-Plan.md` as
-  architectural roadmaps. Update them when architecture, priority, dependencies, or
-  acceptance criteria change; do not duplicate an issue's day-to-day history there.
-- Put durable, user-relevant findings in `README.md` or `Performance.md`. Link the
-  supporting issue or retained artifact when practical.
+- Put durable, user-relevant findings, promotion gates, and measurement protocols
+  in `README.md` or `Performance.md`. Link the supporting issue or retained artifact
+  when practical.
 
 ## Starting and tracking work
 
@@ -39,8 +37,12 @@ exists. The vendored whisper.cpp subtree has its own instructions.
 
 ## Implementation and validation
 
-- Prefer focused, reversible commits. Keep workflow/documentation changes separate
-  from functional changes when they can be reviewed independently.
+- Prefer focused, reversible commits. Keep workflow/documentation/measurement-artifact
+  changes separate from functional implementation commits when they can be reviewed
+  independently, and never treat passing JVM unit tests as closing native or device
+  validation gates.
+- Avoid splitting concurrent edits to `DictationRepository.kt`, `MainViewModel.kt`,
+  or the JNI bridge across parallel agents.
 - Preserve unrelated user changes and vendored code unless the issue requires them.
 - Add automated tests for behavior changes and run the narrowest relevant checks,
   followed by the appropriate project-level check before pushing.

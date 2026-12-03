@@ -1,8 +1,7 @@
 # Pixel Moonshine feasibility and complete-clip screening
 
 Decision: **promising; continue validation, not eligible for production selection yet**.
-Scope and remaining work: [#11](https://github.com/lander16/voz-local/issues/11)
-and [the implementation plan](../../moonshine-experiment-plan.md).
+Scope and remaining work: [#11](https://github.com/lander16/voz-local/issues/11).
 
 ## Provenance
 
@@ -87,3 +86,16 @@ debug unit-test task (up-to-date) and lint; six completed model/control test
 invocations plus Automatic backend configuration. Test APK contains Moonshine;
 the application APK has no Moonshine or ONNX Runtime native libraries. The signed
 production app was not replaced by this experiment.
+
+## Running the initial smoke harness
+
+The committed runners cover complete-clip inference only (not streaming replay,
+end-to-end Stop latency, cancellation, peak memory, energy, or corpus accuracy):
+
+1. Run `python3 -B scripts/test_stage_moonshine_experiment.py`.
+2. Stage each candidate with `python3 -B scripts/stage-moonshine-experiment.py --output /tmp/vozlocal-moonshine-experiment --model tiny-es` and repeat for `small-es`. Preserve the resulting SHA-256 manifest for each run (CRC32C alone is not cryptographic authenticity).
+3. Supply local `speech.f32` (mono 16 kHz little-endian float32, 0–30 s) and `speech.sha256` (local smoke excerpt hash from `test_audio_2min.ogg` is `23b8db3cdc813839c01bc4d7f7920a780de5f078a91a1fd67184c8acea81f25a`, which is not a licensed P02 accuracy corpus). Stage `whisper-small-q8.bin` with its official pinned digest for the control runner.
+4. Build `assembleValidation assembleValidationAndroidTest` with `-PdeviceTestBuildType=validation` (run `testDebugUnitTest lintDebug` separately without that property).
+5. Install only the `.validation` app and test APKs; copy the experiment directory into `files/validation/moonshine` via `adb run-as`.
+6. Run `am instrument -w` with `dev.sebastian.vozlocal.MoonshineValidationTest` (`moonshineModel=tiny-es|small-es`, `moonshineIterations=3`, `appCommit=<tested commit>`) and `dev.sebastian.vozlocal.MoonshineControlValidationTest` via `dev.sebastian.vozlocal.validation.test/androidx.test.runner.AndroidJUnitRunner`.
+7. Archive local `report-<model>.json` and redact hypotheses before publishing unless authorized; treat missing reports or interrupted transport as unavailable evidence.
