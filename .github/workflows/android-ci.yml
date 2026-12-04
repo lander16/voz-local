@@ -1,0 +1,59 @@
+name: Android CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+
+concurrency:
+  group: android-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Unit Tests, Lint & Debug Packaging
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository with whisper.cpp submodule
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Cache pinned sherpa-onnx AAR
+        id: sherpa-cache
+        uses: actions/cache@v4
+        with:
+          path: fastconformer-validation/libs/sherpa-onnx-static-link-onnxruntime-1.13.8.aar
+          key: sherpa-onnx-aar-b22c3fc1b6a45666d28892bb2f7694beeb77a8362d7ebd77c1a5431ec9435471
+
+      - name: Fetch and verify FastConformer runtime AAR
+        run: bash scripts/fetch_fastconformer_runtime.sh
+
+      - name: Accept Android SDK licenses
+        run: |
+          if [[ -n "${ANDROID_HOME:-}" && -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          fi
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run unit tests, lint, native backend packaging check & debug assemble
+        run: ./gradlew testDebugUnitTest lintDebug verifyDebugNativeBackendPackaging assembleDebug --console=plain
+
+      - name: Upload test and lint reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-ci-reports
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/reports/lint-results-debug.*
+          if-no-files-found: ignore

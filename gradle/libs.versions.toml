@@ -37,6 +37,7 @@ okhttp = "4.10.0"
 datastorePreferences = "1.1.7"
 robolectric = "4.16.1"
 roborazzi = "1.59.0"
+moonshineVoice = "0.1.5"
 # firebaseBom = "34.15.0"            # unused / offline build
 secretsGradlePlugin = "2.0.1"
 googleServices = "4.5.0" # kept: root build.gradle.kts still applies the plugin with `apply false`
@@ -91,6 +92,7 @@ robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "
 roborazzi = { group = "io.github.takahirom.roborazzi", name = "roborazzi", version.ref = "roborazzi" }
 roborazzi-compose = { group = "io.github.takahirom.roborazzi", name = "roborazzi-compose", version.ref = "roborazzi" }
 roborazzi-junit-rule = { group = "io.github.takahirom.roborazzi", name = "roborazzi-junit-rule", version.ref = "roborazzi" }
+moonshine-voice = { group = "ai.moonshine", name = "moonshine-voice", version.ref = "moonshineVoice" }
 # firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.ref = "firebaseBom" } # unused / offline build
 # firebase-ai = { group = "com.google.firebase", name = "firebase-ai" } # unused / offline build
 # firebase-appcheck-recaptcha = { group = "com.google.firebase", name = "firebase-appcheck-recaptcha" } # unused / offline build

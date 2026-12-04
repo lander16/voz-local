@@ -236,7 +236,7 @@ dependencies {
   androidTestImplementation(libs.androidx.runner)
   androidTestImplementation(kotlin("stdlib"))
   // Explicit experimental Spanish dictation; Whisper stays the default engine.
-  implementation("ai.moonshine:moonshine-voice:0.1.5")
+  implementation(libs.moonshine.voice)
   debugImplementation(libs.androidx.compose.ui.test.manifest)
   debugImplementation(libs.androidx.compose.ui.tooling)
   "ksp"(libs.androidx.room.compiler)

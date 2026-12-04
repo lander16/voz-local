@@ -128,7 +128,7 @@ class OverlayServiceLifecycleTest {
         set(service, "processingJob", processing)
         set(service, "isRecording", true)
 
-        companionField.set(null, service)
+        companionField.set(null, java.lang.ref.WeakReference(service))
         val stateFlow = DictationAccessibilityService::class.java.getDeclaredField("_isServiceRunning")
             .apply { isAccessible = true }
             .get(null) as kotlinx.coroutines.flow.MutableStateFlow<Boolean>

@@ -1,5 +1,6 @@
 package dev.sebastian.vozlocal.audio
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioFormat
 import android.media.MediaCodec
@@ -355,6 +356,7 @@ class AudioDecoder(private val context: Context) {
     private fun MediaFormat.intOrDefault(key: String, default: Int): Int = if (containsKey(key)) getInteger(key) else default
     private fun MediaFormat.longOrDefault(key: String, default: Long): Long = if (containsKey(key)) getLong(key) else default
 
+    @SuppressLint("InlinedApi")
     private fun appendPcmAsMono(buffer: ByteBuffer, encoding: Int, channelCount: Int, output: FloatSink) {
         buffer.order(ByteOrder.LITTLE_ENDIAN)
         val channels = channelCount.coerceAtLeast(1)
@@ -403,6 +405,7 @@ class AudioDecoder(private val context: Context) {
         }
     }
 
+    @SuppressLint("InlinedApi")
     internal companion object {
         val SUPPORTED_PCM_ENCODINGS = setOf(
             AudioFormat.ENCODING_PCM_8BIT, AudioFormat.ENCODING_PCM_16BIT,

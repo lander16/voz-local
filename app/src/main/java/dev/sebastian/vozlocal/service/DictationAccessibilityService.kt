@@ -52,6 +52,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import java.lang.ref.WeakReference
+import java.util.Locale
 import kotlin.math.max
 import kotlin.time.Duration.Companion.seconds
 
@@ -348,7 +350,7 @@ class DictationAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        activeInstance = this
+        activeInstance = WeakReference(this)
         _isServiceRunning.value = true
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         createFloatingView()
@@ -417,7 +419,7 @@ class DictationAccessibilityService : AccessibilityService() {
         expandedPanel = panel
 
         statusText = TextView(this).apply {
-            text = "00:00"
+            text = String.format(Locale.US, "%02d:%02d", 0, 0)
             setTextColor("#F8FAFC".toColorInt())
             textSize = 12f
             setTypeface(null, Typeface.BOLD)
@@ -464,7 +466,7 @@ class DictationAccessibilityService : AccessibilityService() {
         }
 
         val stopButton = TextView(this).apply {
-            text = "Stop"
+            text = getString(dev.sebastian.vozlocal.R.string.action_stop)
             setTextColor(Color.WHITE)
             textSize = 12f
             setTypeface(null, Typeface.BOLD)
@@ -666,7 +668,7 @@ class DictationAccessibilityService : AccessibilityService() {
             if (processingJob?.isActive == true || activeSession != null) {
                 // Do not let a second tap retarget a result that is still decoding.
                 statusText.visibility = View.VISIBLE
-                statusText.text = "Processing…"
+                statusText.text = getString(dev.sebastian.vozlocal.R.string.overlay_status_processing)
                 return
             }
             val target = focusedEligibleTarget() ?: return
@@ -700,7 +702,7 @@ class DictationAccessibilityService : AccessibilityService() {
             panelBgDrawable?.setStroke(dpToPx(1.5f), "#EF4444".toColorInt())
 
             statusText.visibility = View.VISIBLE
-            statusText.text = "00:00"
+            statusText.text = String.format(Locale.US, "%02d:%02d", 0, 0)
             stopWaveformAnimation()
 
             waveBars.forEach { bar ->
@@ -715,7 +717,7 @@ class DictationAccessibilityService : AccessibilityService() {
                 while (isRecording && isCurrentSession(session)) {
                     val m = seconds / 60
                     val s = seconds % 60
-                    statusText.text = "%02d:%02d".format(m, s)
+                    statusText.text = String.format(Locale.US, "%02d:%02d", m, s)
                     delay(1.seconds)
                     seconds++
                 }
@@ -1034,7 +1036,7 @@ class DictationAccessibilityService : AccessibilityService() {
         }
         if (targetNode != null) {
             val rawText = targetNode.text?.toString().orEmpty()
-            val isHintShowing = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && targetNode.isShowingHintText
+            val isHintShowing = targetNode.isShowingHintText
             val isPlaceholder = AccessibilityTargetPolicy.isPlaceholderText(
                 text = rawText,
                 hintText = targetNode.hintText?.toString(),
@@ -1114,7 +1116,7 @@ class DictationAccessibilityService : AccessibilityService() {
     internal fun disableServiceSelf() {
         stopAndDiscardForIneligibleTarget()
         _isServiceRunning.value = false
-        if (activeInstance === this) {
+        if (activeInstance?.get() === this) {
             activeInstance = null
         }
         FloatingDictationTileService.requestRefresh(this)
@@ -1137,7 +1139,7 @@ class DictationAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
-        if (activeInstance === this) {
+        if (activeInstance?.get() === this) {
             activeInstance = null
         }
         _isServiceRunning.value = false
@@ -1162,14 +1164,14 @@ class DictationAccessibilityService : AccessibilityService() {
 
     companion object {
         @Volatile
-        private var activeInstance: DictationAccessibilityService? = null
+        private var activeInstance: WeakReference<DictationAccessibilityService>? = null
         private val _isServiceRunning = MutableStateFlow(false)
         val isServiceRunning: StateFlow<Boolean> = _isServiceRunning.asStateFlow()
 
         fun isRunning(): Boolean = _isServiceRunning.value
 
         fun requestDisableService(): Boolean {
-            val instance = activeInstance ?: return false
+            val instance = activeInstance?.get() ?: return false
             instance.disableServiceSelf()
             return true
         }

@@ -212,4 +212,6 @@
     <string name="history_export_button">Exportar historial de transcripciones</string>
     <string name="history_export_button_count">Exportar historial de transcripciones (%1$d)</string>
     <string name="history_export_subject">Historial de transcripciones de VozLocal</string>
+    <string name="action_stop">Detener</string>
+    <string name="overlay_status_processing">Procesando…</string>
 </resources>

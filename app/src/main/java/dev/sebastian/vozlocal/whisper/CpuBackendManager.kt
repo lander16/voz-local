@@ -1,5 +1,6 @@
 package dev.sebastian.vozlocal.whisper
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.util.Log
 import com.whispercpp.whisper.WhisperContext
@@ -81,6 +82,7 @@ object CpuBackendManager {
     private var processEffectiveMode = CpuBackendMode.AUTOMATIC
     private var recovered = false
 
+    @SuppressLint("ApplySharedPref")
     fun startup(context: Context) {
         if (initialized) return
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -105,6 +107,7 @@ object CpuBackendManager {
         )
     }
 
+    @SuppressLint("ApplySharedPref")
     @Synchronized
     fun ensureInitialized(context: Context): CpuBackendDiagnostics {
         startup(context)
@@ -140,6 +143,7 @@ object CpuBackendManager {
         return result
     }
 
+    @SuppressLint("ApplySharedPref")
     fun markWarmupSuccessful(context: Context) {
         if (processEffectiveMode != CpuBackendMode.AUTOMATIC) return
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -150,6 +154,7 @@ object CpuBackendManager {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_MODE, null)
     )
 
+    @SuppressLint("ApplySharedPref")
     fun saveMode(context: Context, mode: CpuBackendMode) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY_MODE, mode.name)

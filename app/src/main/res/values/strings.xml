@@ -211,4 +211,6 @@
     <string name="history_export_button">Export transcription history</string>
     <string name="history_export_button_count">Export transcription history (%1$d)</string>
     <string name="history_export_subject">VozLocal Transcription History</string>
+    <string name="action_stop">Stop</string>
+    <string name="overlay_status_processing">Processing…</string>
 </resources>

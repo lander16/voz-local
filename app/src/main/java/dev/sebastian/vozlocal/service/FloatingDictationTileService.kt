@@ -1,5 +1,6 @@
 package dev.sebastian.vozlocal.service
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
@@ -20,6 +21,7 @@ class FloatingDictationTileService : TileService() {
         syncTile(active = DictationAccessibilityService.isRunning())
     }
 
+    @SuppressLint("StartActivityAndCollapseDeprecated")
     override fun onClick() {
         super.onClick()
         if (DictationAccessibilityService.isRunning()) {
