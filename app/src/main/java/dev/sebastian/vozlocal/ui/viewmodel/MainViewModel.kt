@@ -6,6 +6,7 @@ import android.provider.OpenableColumns
 import android.util.Log
 import androidx.core.content.FileProvider
 import dev.sebastian.vozlocal.BuildConfig
+import dev.sebastian.vozlocal.R
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.sebastian.vozlocal.audio.AudioRecorder
@@ -35,6 +36,7 @@ import kotlin.math.roundToInt
 import kotlin.math.pow
 import kotlin.time.Duration.Companion.seconds
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 private const val TAG = "MainViewModel"
 private const val WAVEFORM_THROTTLE_MS = 33L
@@ -178,6 +180,7 @@ class MainViewModel(
     private val _downloadProgressMap = MutableStateFlow<Map<String, Float>>(emptyMap())
     private val _downloadUiStateMap = MutableStateFlow<Map<String, ModelDownloadUiState>>(emptyMap())
     private val downloadStartedAtMs = ConcurrentHashMap<String, Long>()
+    private val downloadJobs = ConcurrentHashMap<String, Job>()
 
     val downloadProgressMap: StateFlow<Map<String, Float>> = _downloadProgressMap.asStateFlow()
     val downloadUiStateMap: StateFlow<Map<String, ModelDownloadUiState>> = _downloadUiStateMap.asStateFlow()
@@ -290,10 +293,10 @@ class MainViewModel(
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), VadDownloadUiState())
 
-    // The engine can load on demand when recording stops. Do not block dictation
-    // just because no model is preloaded yet; missing downloads are reported as
-    // actionable model-selection errors instead.
-    val isModelLoading: StateFlow<Boolean> = MutableStateFlow(false)
+    // Live model-loading and residency state backed by DictationRepository.
+    val isModelLoading: StateFlow<Boolean> = repository.isModelLoading
+    val loadedModelId: StateFlow<String?> = repository.loadedModelId
+    val modelLoadError: StateFlow<String?> = repository.modelLoadError
 
     companion object {
         private val REGEX_WORD_SPLIT = Regex("\\s+")
@@ -458,12 +461,7 @@ class MainViewModel(
     }
 
     fun downloadModel(modelId: String) {
-        val model = modelsList.value.find { it.id == modelId } ?: return
-        beginDownloadState(modelId, model.sizeMb)
-        repository.startModelDownload(modelId, viewModelScope) { progress ->
-            updateDownloadState(modelId, model.sizeMb, progress, "Downloading")
-            _downloadProgressMap.update { it + (modelId to progress) }
-        }
+        launchModelDownload(modelId, replaceExisting = false)
     }
 
     fun deleteModel(modelId: String) {
@@ -473,16 +471,44 @@ class MainViewModel(
     }
 
     fun redownloadModel(modelId: String) {
-        viewModelScope.launch {
-            val model = modelsList.value.find { it.id == modelId } ?: return@launch
-            beginDownloadState(modelId, model.sizeMb)
-            // Replacement is staged and verified before it supersedes the old
-            // model; never delete a usable model merely to retry a download.
-            repository.startModelDownload(modelId, viewModelScope, replaceExisting = true) { progress ->
+        // Replacement is staged and verified before it supersedes the old
+        // model; never delete a usable model merely to retry a download.
+        launchModelDownload(modelId, replaceExisting = true)
+    }
+
+    fun cancelModelDownload(modelId: String) {
+        downloadJobs.remove(modelId)?.cancel()
+        clearDownloadUiState(modelId)
+    }
+
+    private fun launchModelDownload(modelId: String, replaceExisting: Boolean) {
+        val model = modelsList.value.find { it.id == modelId } ?: return
+        downloadJobs.remove(modelId)?.cancel()
+        beginDownloadState(modelId, model.sizeMb)
+        val job = repository.startModelDownload(
+            modelId = modelId,
+            scope = viewModelScope,
+            replaceExisting = replaceExisting,
+            onCompleted = { ok ->
+                downloadJobs.remove(modelId)
+                if (!ok) clearDownloadUiState(modelId)
+            },
+            onCancelled = {
+                clearDownloadUiState(modelId)
+            },
+            onProgress = { progress ->
                 updateDownloadState(modelId, model.sizeMb, progress, "Downloading")
                 _downloadProgressMap.update { it + (modelId to progress) }
             }
-        }
+        )
+        downloadJobs[modelId] = job
+    }
+
+    private fun clearDownloadUiState(modelId: String) {
+        downloadJobs.remove(modelId)
+        downloadStartedAtMs.remove(modelId)
+        _downloadProgressMap.update { it - modelId }
+        _downloadUiStateMap.update { it - modelId }
     }
 
     private fun beginDownloadState(modelId: String, totalMb: Float) {
@@ -493,33 +519,39 @@ class MainViewModel(
                 downloadedMb = totalMb * 0.01f,
                 totalMb = totalMb,
                 etaSeconds = null,
-                verificationLabel = repository.modelDownloader.verificationLabel(modelId),
+                verificationLabel = "Pending verification",
                 statusLabel = "Starting"
             ))
         }
     }
 
     private fun updateDownloadState(modelId: String, totalMb: Float, progress: Float, statusLabel: String) {
+        val clamped = progress.coerceIn(0f, 1f)
         val startedAt = downloadStartedAtMs[modelId] ?: System.currentTimeMillis()
         val etaSeconds = when {
-            progress <= 0.02f || progress >= 1f -> null
+            clamped <= 0.02f || clamped >= 1f -> null
             else -> {
                 val elapsedSec = ((System.currentTimeMillis() - startedAt).coerceAtLeast(1L)) / 1000f
-                val estimatedTotalSec = elapsedSec / progress
+                val estimatedTotalSec = elapsedSec / clamped
                 (estimatedTotalSec - elapsedSec).roundToInt().coerceAtLeast(0)
             }
         }
+        val verification = if (clamped >= 1f) {
+            repository.modelDownloader.verificationLabel(modelId)
+        } else {
+            "Pending verification"
+        }
         _downloadUiStateMap.update {
             it + (modelId to ModelDownloadUiState(
-                progress = progress.coerceIn(0f, 1f),
-                downloadedMb = totalMb * progress.coerceIn(0f, 1f),
+                progress = clamped,
+                downloadedMb = totalMb * clamped,
                 totalMb = totalMb,
                 etaSeconds = etaSeconds,
-                verificationLabel = repository.modelDownloader.verificationLabel(modelId),
+                verificationLabel = verification,
                 statusLabel = statusLabel
             ))
         }
-        if (progress >= 1f) {
+        if (clamped >= 1f) {
             downloadStartedAtMs.remove(modelId)
         }
     }
@@ -558,12 +590,12 @@ class MainViewModel(
         cancelCpuCalibration()
         viewModelScope.launch {
             if (dictationJob?.isActive == true || activeDictationSession != null) {
-                _currentLiveTranscription.value = "A transcription is still being processed. Please wait."
+                _currentLiveTranscription.value = repository.getString(R.string.dictation_busy_wait)
                 return@launch
             }
             val model = getActiveDownloadedModel()
             if (model == null) {
-                _currentLiveTranscription.value = "⚠️ Speech model not downloaded yet. Please download a model from the Models tab to start dictating."
+                _currentLiveTranscription.value = repository.getString(R.string.dictation_model_missing_prompt)
                 return@launch
             }
             repository.liveModelError(model.id)?.let { error ->
@@ -581,7 +613,7 @@ class MainViewModel(
 
             _isRecording.value = true
             _recordDurationSec.value = 0
-            _currentLiveTranscription.value = "Listening (speak now)..."
+            _currentLiveTranscription.value = repository.getString(R.string.dictation_listening_prompt)
             resetWaveform()
 
             launch(Dispatchers.IO) { repository.preloadModel(model.id) }
@@ -609,7 +641,7 @@ class MainViewModel(
                                 timerJob?.cancel()
                                 timerJob = null
                                 _isRecording.value = false
-                                _currentLiveTranscription.value = error.message ?: "Microphone capture failed."
+                                _currentLiveTranscription.value = error.message ?: repository.getString(R.string.dictation_mic_failed)
                                 _liveWaveform.value = emptyList()
                                 activeDictationSession = null
                             }
@@ -621,7 +653,7 @@ class MainViewModel(
                     timerJob?.cancel()
                     timerJob = null
                     _isRecording.value = false
-                    _currentLiveTranscription.value = "Microphone is unavailable or already in use."
+                    _currentLiveTranscription.value = repository.getString(R.string.dictation_mic_unavailable)
                     _liveWaveform.value = emptyList()
                     if (isCurrentDictation(session)) activeDictationSession = null
                     return@launch
@@ -631,7 +663,7 @@ class MainViewModel(
                 timerJob?.cancel()
                 timerJob = null
                 _isRecording.value = false
-                _currentLiveTranscription.value = e.message ?: "Microphone permission not granted."
+                _currentLiveTranscription.value = e.message ?: repository.getString(R.string.dictation_mic_denied)
                 _liveWaveform.value = emptyList()
                 if (isCurrentDictation(session)) activeDictationSession = null
             }
@@ -660,7 +692,7 @@ class MainViewModel(
 
             if (samples.isEmpty()) {
                 if (isCurrentDictation(session)) {
-                    _currentLiveTranscription.value = "No mic audio captured."
+                    _currentLiveTranscription.value = repository.getString(R.string.dictation_no_audio_captured)
                     _liveWaveform.value = emptyList()
                     activeDictationSession = null
                 }
@@ -688,7 +720,7 @@ class MainViewModel(
             if (!model.isDownloaded) {
                 withContext(Dispatchers.Main) {
                     if (isCurrentDictation(session)) {
-                        _currentLiveTranscription.value = "The selected speech model is no longer available."
+                        _currentLiveTranscription.value = repository.getString(R.string.dictation_model_unavailable)
                         _liveWaveform.value = emptyList()
                         activeDictationSession = null
                     }
@@ -705,7 +737,7 @@ class MainViewModel(
             if (rawOutput.isEmpty()) {
                 withContext(Dispatchers.Main) {
                     if (isCurrentDictation(session)) {
-                        _currentLiveTranscription.value = "No speech detected in recorded audio."
+                        _currentLiveTranscription.value = repository.getString(R.string.dictation_no_speech_detected)
                         _liveWaveform.value = emptyList()
                         activeDictationSession = null
                     }
@@ -788,28 +820,62 @@ class MainViewModel(
         }
     }
 
+    private val sharedMetadataRequestId = AtomicLong(0L)
+    private var sharedMetadataJob: Job? = null
+
     // Shared Audio Intake & Asynchronous Local Transcription
     fun setSharedAudio(context: Context, uri: Uri) {
         // A newly shared file invalidates all callbacks from the prior file.
         stopSharedTranscription()
+        sharedMetadataJob?.cancel()
+        val requestId = sharedMetadataRequestId.incrementAndGet()
+        val defaultName = repository.getString(R.string.shared_audio_default_name)
+        val unknownSize = repository.getString(R.string.shared_audio_unknown_size)
         _sharedAudioUri.value = uri
+        _sharedAudioName.value = defaultName
+        _sharedAudioSize.value = unknownSize
         _sharedResultText.value = ""
         _sharedProgress.value = 0f
-        _sharedStatusText.value = "Audio file loaded. Select model above to transcribe."
+        _sharedStatusText.value = repository.getString(R.string.shared_audio_loaded)
 
-        try {
-            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
-                if (cursor.moveToFirst()) {
-                    _sharedAudioName.value = cursor.getString(nameIndex) ?: "shared_audio_track.mp3"
-                    val sizeBytes = cursor.getLong(sizeIndex)
-                    _sharedAudioSize.value = formatFileSize(sizeBytes)
+        val appContext = context.applicationContext
+        sharedMetadataJob = viewModelScope.launch(Dispatchers.IO) {
+            var resolvedName = defaultName
+            var resolvedSize = unknownSize
+            var permissionExpired = false
+            try {
+                appContext.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        if (nameIndex >= 0 && !cursor.isNull(nameIndex)) {
+                            cursor.getString(nameIndex)?.takeIf { it.isNotBlank() }?.let {
+                                resolvedName = it
+                            }
+                        }
+                        if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) {
+                            val sizeBytes = cursor.getLong(sizeIndex)
+                            if (sizeBytes > 0L) {
+                                resolvedSize = formatFileSize(sizeBytes)
+                            }
+                        }
+                    }
+                }
+            } catch (_: SecurityException) {
+                permissionExpired = true
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to query shared audio metadata for $uri", e)
+            }
+            withContext(Dispatchers.Main.immediate) {
+                if (sharedMetadataRequestId.get() != requestId || _sharedAudioUri.value != uri) {
+                    return@withContext
+                }
+                _sharedAudioName.value = resolvedName
+                _sharedAudioSize.value = resolvedSize
+                if (permissionExpired) {
+                    _sharedStatusText.value = repository.getString(R.string.shared_audio_permission_expired)
                 }
             }
-        } catch (e: Exception) {
-            _sharedAudioName.value = "Shared Audio Track"
-            _sharedAudioSize.value = "Unknown Size"
         }
     }
 
@@ -831,7 +897,7 @@ class MainViewModel(
         _isSharedTranscribing.value = true
         _sharedProgress.value = 0.05f
         _sharedResultText.value = ""
-        _sharedStatusText.value = "Preparing local decoder..."
+        _sharedStatusText.value = repository.getString(R.string.shared_audio_preparing)
 
         sharedTranscriptionJob?.cancel()
         activeSharedSession = session
@@ -883,7 +949,7 @@ class MainViewModel(
                 withContext(Dispatchers.Main) {
                     if (isCurrentShared(session)) {
                         _sharedProgress.value = 1.0f
-                        _sharedStatusText.value = "Transcription Completed!"
+                        _sharedStatusText.value = repository.getString(R.string.shared_audio_completed)
                         _sharedResultText.value = processedResult
                         _isSharedTranscribing.value = false
                         activeSharedSession = null
@@ -894,7 +960,17 @@ class MainViewModel(
                     if (isCurrentShared(session)) {
                         _isSharedTranscribing.value = false
                         _sharedProgress.value = 0f
-                        _sharedStatusText.value = "Transcription stopped."
+                        _sharedStatusText.value = repository.getString(R.string.shared_audio_stopped)
+                        activeSharedSession = null
+                    }
+                }
+            } catch (e: SecurityException) {
+                Log.w(TAG, "Shared URI permission expired during transcription", e)
+                withContext(Dispatchers.Main) {
+                    if (isCurrentShared(session)) {
+                        _isSharedTranscribing.value = false
+                        _sharedProgress.value = 0f
+                        _sharedStatusText.value = repository.getString(R.string.shared_audio_permission_expired)
                         activeSharedSession = null
                     }
                 }
@@ -904,7 +980,7 @@ class MainViewModel(
                     if (isCurrentShared(session)) {
                         _isSharedTranscribing.value = false
                         _sharedProgress.value = 0f
-                        _sharedStatusText.value = "Transcription failed."
+                        _sharedStatusText.value = repository.getString(R.string.shared_audio_failed)
                         activeSharedSession = null
                     }
                 }
@@ -918,7 +994,7 @@ class MainViewModel(
         sharedTranscriptionJob = null
         _isSharedTranscribing.value = false
         _sharedProgress.value = 0f
-        _sharedStatusText.value = "Transcription stopped."
+        _sharedStatusText.value = repository.getString(R.string.shared_audio_stopped)
     }
 
     fun clearSharedFile() {

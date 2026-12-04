@@ -50,12 +50,15 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicReference
 
+import androidx.annotation.StringRes
 import androidx.core.content.edit
 import androidx.room.withTransaction
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 private const val TAG = "DictationRepository"
 
@@ -236,18 +239,36 @@ class DictationRepository(
     private val _vadDownloadStatus = MutableStateFlow(VadDownloadStatus.NOT_DOWNLOADED)
     val vadDownloadStatus: StateFlow<VadDownloadStatus> = _vadDownloadStatus.asStateFlow()
 
-    private val _vadStatusLabel = MutableStateFlow("Not downloaded")
+    private val _vadStatusLabel = MutableStateFlow(context.getString(R.string.vad_status_not_downloaded))
     val vadStatusLabel: StateFlow<String> = _vadStatusLabel.asStateFlow()
 
-    private val _vadStatusMessage = MutableStateFlow("Silero VAD model is not downloaded.")
+    private val _vadStatusMessage = MutableStateFlow(context.getString(R.string.vad_message_not_downloaded))
     val vadStatusMessage: StateFlow<String> = _vadStatusMessage.asStateFlow()
 
     private val _vadModelSizeBytes = MutableStateFlow<Long?>(null)
     val vadModelSizeBytes: StateFlow<Long?> = _vadModelSizeBytes.asStateFlow()
 
-    // True only while a Whisper model is actually loaded in the native engine.
+    // True only while an ASR model is actually loaded in a native engine.
     private val _modelLoaded = MutableStateFlow(false)
     val modelLoaded: StateFlow<Boolean> = _modelLoaded.asStateFlow()
+
+    private val activeModelLoads = AtomicInteger(0)
+    private val _isModelLoading = MutableStateFlow(false)
+    val isModelLoading: StateFlow<Boolean> = _isModelLoading.asStateFlow()
+
+    private val _loadedModelId = MutableStateFlow<String?>(null)
+    val loadedModelId: StateFlow<String?> = _loadedModelId.asStateFlow()
+
+    private val _modelLoadError = MutableStateFlow<String?>(null)
+    val modelLoadError: StateFlow<String?> = _modelLoadError.asStateFlow()
+
+    fun getString(@StringRes resId: Int, vararg formatArgs: Any): String =
+        context.getString(resId, *formatArgs)
+
+    private fun setLoadedModel(modelId: String?) {
+        _loadedModelId.value = modelId
+        _modelLoaded.value = modelId != null
+    }
 
     val allModels: Flow<List<DictationModel>> = modelDao.getAllModels().map { list ->
         list.sortedBy { model -> when (model.id) {
@@ -452,11 +473,11 @@ class DictationRepository(
             moonshineEngine.release()
             whisperEngine.release()
         }
-        _modelLoaded.value = false
+        setLoadedModel(null)
     }
 
     fun setModelLoaded(value: Boolean) {
-        _modelLoaded.value = value
+        if (!value) setLoadedModel(null) else _modelLoaded.value = true
     }
 
     /**
@@ -466,8 +487,8 @@ class DictationRepository(
      */
     suspend fun ensureVadModel() {
         _vadDownloadStatus.value = VadDownloadStatus.DOWNLOADING
-        _vadStatusLabel.value = "Downloading"
-        _vadStatusMessage.value = "Downloading Silero VAD model..."
+        _vadStatusLabel.value = context.getString(R.string.vad_status_downloading)
+        _vadStatusMessage.value = context.getString(R.string.vad_message_downloading)
         _vadDownloadProgress.value = 0.01f
         val path = modelDownloader.downloadVadModel(
             onProgress = { progress -> _vadDownloadProgress.value = progress.coerceIn(0f, 1f) },
@@ -478,16 +499,16 @@ class DictationRepository(
             _vadModelReady.value = true
             _vadDownloadProgress.value = 1f
             _vadDownloadStatus.value = VadDownloadStatus.READY
-            _vadStatusLabel.value = "Ready"
-            _vadStatusMessage.value = "Silero VAD model is ready."
+            _vadStatusLabel.value = context.getString(R.string.vad_status_ready)
+            _vadStatusMessage.value = context.getString(R.string.vad_message_ready)
             _vadModelSizeBytes.value = modelDownloader.vadModelFile().length().takeIf { it > 0L } ?: _vadModelSizeBytes.value
         } else {
             _vadModelReady.value = false
             _vadModelPath.value = null
             _vadDownloadProgress.value = 0f
             _vadDownloadStatus.value = VadDownloadStatus.ERROR
-            _vadStatusLabel.value = "Download failed"
-            _vadStatusMessage.value = "Silero VAD model could not be downloaded."
+            _vadStatusLabel.value = context.getString(R.string.vad_status_failed)
+            _vadStatusMessage.value = context.getString(R.string.vad_message_failed)
         }
     }
 
@@ -497,8 +518,8 @@ class DictationRepository(
         _vadModelPath.value = null
         _vadDownloadProgress.value = 0f
         _vadDownloadStatus.value = VadDownloadStatus.NOT_DOWNLOADED
-        _vadStatusLabel.value = "Not downloaded"
-        _vadStatusMessage.value = "Silero VAD model is not downloaded."
+        _vadStatusLabel.value = context.getString(R.string.vad_status_not_downloaded)
+        _vadStatusMessage.value = context.getString(R.string.vad_message_not_downloaded)
         _vadModelSizeBytes.value = ModelUrls.minimumValidBytes("silero_vad")
     }
 
@@ -536,11 +557,12 @@ class DictationRepository(
             val loaded = candidates.firstOrNull { preloadModel(it.id) }
             val ok = loaded != null
             Log.i(TAG, "Preload of selected downloaded model '${loaded?.id}' -> loaded=$ok")
-            _modelLoaded.value = ok
+            if (loaded != null) setLoadedModel(loaded.id) else setLoadedModel(null)
             myDeferred?.complete(Unit)
         } catch (e: Exception) {
             Log.e(TAG, "Error preloading model", e)
-            _modelLoaded.value = false
+            setLoadedModel(null)
+            _modelLoadError.value = e.message
             myDeferred?.completeExceptionally(e)
         } finally {
             noArgPreloadMutex.withLock {
@@ -576,6 +598,8 @@ class DictationRepository(
             return@withContext deferredToWait.await()
         }
 
+        _isModelLoading.value = activeModelLoads.incrementAndGet() > 0
+        _modelLoadError.value = null
         try {
             val ok = modelOperationLock(modelId).withLock {
                 // Do not create a native context from a path until this exact file
@@ -592,13 +616,20 @@ class DictationRepository(
                     }
                 }
             }
-            _modelLoaded.value = ok
+            if (ok) {
+                setLoadedModel(modelId)
+            } else if (_loadedModelId.value == modelId) {
+                setLoadedModel(null)
+            }
             myDeferred?.complete(ok)
             ok
         } catch (e: Throwable) {
+            _modelLoadError.value = e.message
+            if (_loadedModelId.value == modelId) setLoadedModel(null)
             myDeferred?.completeExceptionally(e)
             throw e
         } finally {
+            _isModelLoading.value = activeModelLoads.decrementAndGet() > 0
             modelPreloadMutex.withLock {
                 if (inFlightModelPreloads[modelId] === myDeferred) {
                     inFlightModelPreloads.remove(modelId)
@@ -608,7 +639,7 @@ class DictationRepository(
     }
 
     fun updateModelLoadedState(loaded: Boolean) {
-        _modelLoaded.value = loaded
+        if (!loaded) setLoadedModel(null) else _modelLoaded.value = true
     }
 
     fun isMoonshineBusy(): Boolean = moonshineEngine.isBusy()
@@ -619,7 +650,7 @@ class DictationRepository(
         val fastConformerReleased = fastConformerEngine.releaseIfIdle()
         val moonshineReleased = moonshineEngine.releaseIfIdle()
         val whisperReleased = whisperEngine.releaseIfIdle()
-        if (fastConformerReleased || moonshineReleased || whisperReleased) _modelLoaded.value = false
+        if (fastConformerReleased || moonshineReleased || whisperReleased) setLoadedModel(null)
         fastConformerReleased && moonshineReleased && whisperReleased
     }
 
@@ -682,8 +713,8 @@ class DictationRepository(
             _vadModelReady.value = true
             _vadDownloadProgress.value = 1f
             _vadDownloadStatus.value = VadDownloadStatus.READY
-            _vadStatusLabel.value = "Ready"
-            _vadStatusMessage.value = "Silero VAD model is ready."
+            _vadStatusLabel.value = context.getString(R.string.vad_status_ready)
+            _vadStatusMessage.value = context.getString(R.string.vad_message_ready)
         }
 
         // Model seeding/sync is owned by VozLocalApp.applicationScope so startup
@@ -865,7 +896,7 @@ class DictationRepository(
                         // drains/changes its context after selection publishes. A switch to either
                         // experimental runtime still drains the Whisper context here.
                         if (!FastConformerModels.isWhisperModel(modelId)) whisperEngine.release()
-                        _modelLoaded.value = false
+                        setLoadedModel(null)
                     }
                     database.withTransaction {
                         val stillAvailable = modelDao.getModelsList().any { it.id == modelId && it.isDownloaded }
@@ -889,85 +920,96 @@ class DictationRepository(
         modelId: String,
         scope: CoroutineScope,
         replaceExisting: Boolean = false,
+        onCompleted: (Boolean) -> Unit = {},
+        onCancelled: () -> Unit = {},
         onProgress: (Float) -> Unit = {}
-    ) {
-        scope.launch(Dispatchers.IO) {
-            var shouldPreload = false
-            modelOperationLock(modelId).withLock {
-                try {
-                    ensureModelCatalogInitialized()
-                    val model = modelDao.getModelsList().find { it.id == modelId } ?: return@withLock
-                    if (model.isDownloading || (model.isDownloaded && !replaceExisting)) return@withLock
-
-                    database.withTransaction {
-                        modelDao.setDownloadState(modelId, downloaded = model.isDownloaded, downloading = true, progress = 0.01f)
-                    }
-                    onProgress(0.01f)
-
-                    val success = if (FastConformerModels.isFastConformer(modelId)) {
-                        fastConformerDownloader.download(modelId, onProgress = onProgress,
-                            beforePromote = { engineOperationMutex.withLock { fastConformerEngine.release() } })
-                    } else if (MoonshineModels.isMoonshine(modelId)) {
-                        moonshineDownloader.download(modelId, onProgress = onProgress,
-                            beforePromote = { engineOperationMutex.withLock { moonshineEngine.release() } })
-                    } else modelDownloader.downloadModel(
-                        modelId = modelId,
-                        onProgress = onProgress,
-                        // Promotion is deliberately after verification and waits for
-                        // the native context so it cannot retain a deleted/replaced file.
-                        beforePromote = { whisperEngine.releaseModelIfLoaded(modelId) }
-                    )
-
-                    database.withTransaction {
-                        val current = modelDao.getModelsList().find { it.id == modelId }
-                        if (success) {
-                            modelDao.setDownloadState(modelId, downloaded = true, downloading = false, progress = 1f)
-                            val selected = modelDao.getModelsList().find { it.isSelected }
-                            if ((selected == null || !selected.isDownloaded) && FastConformerModels.isWhisperModel(modelId)) modelDao.selectModel(modelId)
-                        } else {
-                            // A failed replacement retains its previously verified file
-                            // and its downloaded/selected state.
-                            modelDao.setDownloadState(
-                                modelId,
-                                downloaded = current?.isDownloaded == true,
-                                downloading = false,
-                                progress = if (current?.isDownloaded == true) 1f else 0f
-                            )
-                        }
-                    }
-                    onProgress(if (success) 1.0f else 0.0f)
-                    shouldPreload = success
-                } catch (e: CancellationException) {
-                    // A cancelled download still needs to clear its persistent UI
-                    // state; ordinary suspending database work would be cancelled.
-                    withContext(NonCancellable) {
-                        database.withTransaction {
-                            val current = modelDao.getModelsList().find { it.id == modelId }
-                            if (current != null) modelDao.setDownloadState(
-                                modelId, current.isDownloaded, false,
-                                if (current.isDownloaded) 1f else 0f
-                            )
-                        }
-                    }
-                    throw e
-                } catch (e: Exception) {
-                    Log.e(TAG, "Error downloading model $modelId", e)
-                    database.withTransaction {
-                        val current = modelDao.getModelsList().find { it.id == modelId }
-                        if (current != null) {
-                            modelDao.setDownloadState(modelId, current.isDownloaded, downloading = false, progress = if (current.isDownloaded) 1f else 0f)
-                        }
-                    }
-                    onProgress(0.0f)
+    ): Job = scope.launch(Dispatchers.IO) {
+        var shouldPreload = false
+        modelOperationLock(modelId).withLock {
+            try {
+                ensureModelCatalogInitialized()
+                val model = modelDao.getModelsList().find { it.id == modelId } ?: run {
+                    onCompleted(false)
+                    return@withLock
                 }
+                if (model.isDownloading || (model.isDownloaded && !replaceExisting)) {
+                    onCompleted(model.isDownloaded && !replaceExisting)
+                    return@withLock
+                }
+
+                database.withTransaction {
+                    modelDao.setDownloadState(modelId, downloaded = model.isDownloaded, downloading = true, progress = 0.01f)
+                }
+                onProgress(0.01f)
+
+                val success = if (FastConformerModels.isFastConformer(modelId)) {
+                    fastConformerDownloader.download(modelId, onProgress = onProgress,
+                        beforePromote = { engineOperationMutex.withLock { fastConformerEngine.release() } })
+                } else if (MoonshineModels.isMoonshine(modelId)) {
+                    moonshineDownloader.download(modelId, onProgress = onProgress,
+                        beforePromote = { engineOperationMutex.withLock { moonshineEngine.release() } })
+                } else modelDownloader.downloadModel(
+                    modelId = modelId,
+                    onProgress = onProgress,
+                    // Promotion is deliberately after verification and waits for
+                    // the native context so it cannot retain a deleted/replaced file.
+                    beforePromote = { whisperEngine.releaseModelIfLoaded(modelId) }
+                )
+
+                database.withTransaction {
+                    val current = modelDao.getModelsList().find { it.id == modelId }
+                    if (success) {
+                        modelDao.setDownloadState(modelId, downloaded = true, downloading = false, progress = 1f)
+                        val selected = modelDao.getModelsList().find { it.isSelected }
+                        if ((selected == null || !selected.isDownloaded) && FastConformerModels.isWhisperModel(modelId)) modelDao.selectModel(modelId)
+                    } else {
+                        // A failed replacement retains its previously verified file
+                        // and its downloaded/selected state.
+                        modelDao.setDownloadState(
+                            modelId,
+                            downloaded = current?.isDownloaded == true,
+                            downloading = false,
+                            progress = if (current?.isDownloaded == true) 1f else 0f
+                        )
+                    }
+                }
+                if (success) {
+                    onProgress(1.0f)
+                }
+                onCompleted(success)
+                shouldPreload = success
+            } catch (e: CancellationException) {
+                // A cancelled download still needs to clear its persistent UI
+                // state; ordinary suspending database work would be cancelled.
+                withContext(NonCancellable) {
+                    database.withTransaction {
+                        val current = modelDao.getModelsList().find { it.id == modelId }
+                        if (current != null) modelDao.setDownloadState(
+                            modelId, current.isDownloaded, false,
+                            if (current.isDownloaded) 1f else 0f
+                        )
+                    }
+                    onCancelled()
+                }
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Error downloading model $modelId", e)
+                database.withTransaction {
+                    val current = modelDao.getModelsList().find { it.id == modelId }
+                    if (current != null) {
+                        modelDao.setDownloadState(modelId, current.isDownloaded, downloading = false, progress = if (current.isDownloaded) 1f else 0f)
+                    }
+                }
+                onProgress(0.0f)
+                onCompleted(false)
             }
-            // The lifecycle lock is intentionally released before preloadModel
-            // reacquires it for verification + native context creation.
-            // Only preload if the downloaded model is currently selected so an
-            // unselected download does not evict or replace the active model.
-            val isSelected = modelDao.getModelsList().find { it.id == modelId }?.isSelected == true
-            if (shouldPreload && isSelected) preloadModel(modelId)
         }
+        // The lifecycle lock is intentionally released before preloadModel
+        // reacquires it for verification + native context creation.
+        // Only preload if the downloaded model is currently selected so an
+        // unselected download does not evict or replace the active model.
+        val isSelected = modelDao.getModelsList().find { it.id == modelId }?.isSelected == true
+        if (shouldPreload && isSelected) preloadModel(modelId)
     }
 
     suspend fun deleteDownloadedModel(modelId: String): Boolean = withContext(Dispatchers.IO) {
@@ -989,7 +1031,7 @@ class DictationRepository(
                     }
                     modelDao.setDownloadState(modelId, false, false, 0f)
                 }
-                _modelLoaded.value = false
+                setLoadedModel(null)
                 return@withLock true
             }
             if (FastConformerModels.isFastConformer(modelId)) {
@@ -1007,7 +1049,7 @@ class DictationRepository(
                     }
                     modelDao.setDownloadState(modelId, false, false, 0f)
                 }
-                _modelLoaded.value = false
+                setLoadedModel(null)
                 return@withLock true
             }
             val file = ModelUrls.getModelFile(context, modelId)
@@ -1029,7 +1071,7 @@ class DictationRepository(
                 }
                 modelDao.setDownloadState(modelId, downloaded = false, downloading = false, progress = 0f)
             }
-            _modelLoaded.value = false
+            setLoadedModel(null)
             true
         }
     }
@@ -1146,7 +1188,7 @@ class DictationRepository(
                 } ?: throw IllegalStateException(context.getString(R.string.fastconformer_model_missing))
                 moonshineEngine.release()
                 whisperEngine.release()
-                _modelLoaded.value = false
+                setLoadedModel(null)
                 val protectedTerms = dictionaryReplacementSnapshot.get().replacements
                     .map { it.replacement }
                     .distinct()
@@ -1156,7 +1198,7 @@ class DictationRepository(
                     trace = trace,
                     protectedTerms = protectedTerms
                 )
-                _modelLoaded.value = true
+                setLoadedModel(modelId)
                 return@inference result
             }
             if (MoonshineModels.isMoonshine(modelId)) {
@@ -1171,9 +1213,11 @@ class DictationRepository(
                     fastConformerEngine.release()
                     whisperEngine.release()
                 } finally { trace?.end(releaseWhisper) }
-                _modelLoaded.value = false
+                setLoadedModel(null)
                 return@inference try {
-                    moonshineEngine.transcribe(directory, modelId, activeSamples, trace)
+                    val moonshineText = moonshineEngine.transcribe(directory, modelId, activeSamples, trace)
+                    setLoadedModel(modelId)
+                    moonshineText
                 } catch (_: MoonshineBusyException) {
                     throw IllegalStateException(context.getString(R.string.moonshine_busy_error))
                 }
@@ -1183,11 +1227,11 @@ class DictationRepository(
             // Verification and native use share the file-lifecycle lock, so a
             // delete/replacement cannot slip in between the two operations.
             if (modelDownloader.verifiedModelFile(modelId) == null) {
-                _modelLoaded.value = false
+                setLoadedModel(null)
                 Log.e(TAG, "Could not load Whisper model $modelId for transcription")
                 return@inference ""
             }
-            _modelLoaded.value = true
+            setLoadedModel(modelId)
             whisperEngine.transcribeWithModel(
                 modelId = modelId,
                 audioSamples = activeSamples,
@@ -1214,13 +1258,14 @@ class DictationRepository(
         check(FastConformerModels.isWhisperModel(modelId)) {
             context.getString(if (MoonshineModels.isMoonshine(modelId)) R.string.moonshine_file_error else R.string.fastconformer_file_error)
         }
-        onProgress(0.05f, "Decoding audio file...")
+        val decodingLabel = context.getString(R.string.shared_audio_decoding)
+        onProgress(0.05f, decodingLabel)
         val decodedSamples = audioDecoder.decodeToPcm16k(uri) { prog ->
-            onProgress(0.05f + prog * 0.23f, "Decoding audio file...")
+            onProgress(0.05f + prog * 0.23f, decodingLabel)
         }
 
         if (decodedSamples.isEmpty()) {
-            return@withContext "Error: Failed to decode audio file."
+            return@withContext context.getString(R.string.shared_audio_decode_error)
         }
 
         val trimmedSamples = AudioSilenceTrimmer.trim(decodedSamples)
@@ -1231,16 +1276,16 @@ class DictationRepository(
         val samples = if (trimmedSamples.isNotEmpty()) trimmedSamples else decodedSamples
         val audioDurationSec = samples.size / 16000f
 
-        onProgress(0.30f, "Preparing local Whisper model...")
+        onProgress(0.30f, context.getString(R.string.shared_audio_preparing_whisper))
         modelOperationLock(modelId).withLock {
         engineOperationMutex.withLock inference@{
         fastConformerEngine.release()
         moonshineEngine.release()
         if (modelDownloader.verifiedModelFile(modelId) == null) {
-            _modelLoaded.value = false
-            return@inference "Error: Local Whisper model $modelId is not downloaded yet. Please download it first."
+            setLoadedModel(null)
+            return@inference context.getString(R.string.shared_audio_model_missing, modelId)
         }
-        _modelLoaded.value = true
+        setLoadedModel(modelId)
 
         // Multi-segment sliding window decoding for shared audio:
         // - singleSegment = false allows full multi-chunk transcription
@@ -1279,13 +1324,12 @@ class DictationRepository(
                 val estTotalS = (estimatedTotalSec % 60).toInt()
 
                 val timeMsg = if (audioDurationSec > 30f) {
-                    String.format(
-                        Locale.getDefault(),
-                        "Running Whisper inference (%02d:%02d / ~%02d:%02d)",
+                    context.getString(
+                        R.string.shared_audio_running_timed,
                         elapsedMin, elapsedS, estTotalMin, estTotalS
                     )
                 } else {
-                    "Running local Whisper inference..."
+                    context.getString(R.string.shared_audio_running)
                 }
                 onProgress(currentProgress, timeMsg)
                 delay(350)
@@ -1303,7 +1347,7 @@ class DictationRepository(
             tickerJob.cancel()
         }
 
-        onProgress(0.95f, "Applying local post-processing...")
+        onProgress(0.95f, context.getString(R.string.shared_audio_post_processing))
 
         rawResult
         }

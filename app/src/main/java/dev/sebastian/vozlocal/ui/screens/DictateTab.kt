@@ -36,7 +36,10 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import dev.sebastian.vozlocal.R
+import dev.sebastian.vozlocal.ui.modelDownloadStatusLabel
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -98,7 +101,7 @@ fun DictateTab(
         if (isGranted) {
             viewModel.toggleRecording()
         } else {
-            Toast.makeText(context, "Microphone permission is required to dictate", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, context.getString(R.string.mic_permission_required_dictate), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -263,14 +266,18 @@ fun DictateTab(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "Speech Model Download Required",
+                                text = stringResource(R.string.dictation_download_required_title),
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
                         Text(
-                            text = "To dictate offline, download '${selectedModel?.name ?: "Whisper Base"}' (${selectedModel?.sizeMb?.toInt() ?: 78} MB). It runs 100% locally on your phone.",
+                            text = stringResource(
+                                R.string.dictation_download_required_body,
+                                selectedModel?.name ?: "Whisper Base",
+                                selectedModel?.sizeMb?.toInt() ?: 78
+                            ),
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             lineHeight = 16.sp
@@ -287,7 +294,7 @@ fun DictateTab(
                                     trackColor = MaterialTheme.colorScheme.surface
                                 )
                                 Text(
-                                    text = "${downloadStatus?.statusLabel ?: "Downloading..."} • ${(downloadProgress * 100).toInt()}%",
+                                    text = "${modelDownloadStatusLabel(downloadStatus?.statusLabel)} • ${(downloadProgress * 100).toInt()}%",
                                     fontSize = 11.sp,
                                     color = PrimaryColor,
                                     fontWeight = FontWeight.SemiBold
@@ -308,7 +315,11 @@ fun DictateTab(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "Download ${selectedModel?.name ?: "Whisper Base"} (78 MB)",
+                                    text = stringResource(
+                                        R.string.dictation_download_button,
+                                        selectedModel?.name ?: "Whisper Base",
+                                        selectedModel?.sizeMb?.toInt() ?: 78
+                                    ),
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.sp,
                                     color = MaterialTheme.colorScheme.onPrimary
@@ -359,7 +370,9 @@ fun DictateTab(
                                     .background(if (isRecording) TertiaryColor else Color(0xFF10B981))
                             )
                             Text(
-                                text = if (isRecording) "Listening..." else "Dictation Ready",
+                                text = stringResource(
+                                    if (isRecording) R.string.dictation_listening_status else R.string.dictation_ready_status
+                                ),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = if (isRecording) TertiaryColor else Color(0xFF10B981)
@@ -368,7 +381,7 @@ fun DictateTab(
 
                         val wordsCount = if (liveText.isBlank()) 0 else liveText.trim().split(WORD_SPLIT_REGEX).size
                         Text(
-                            text = "$wordsCount words • ${liveText.length} chars",
+                            text = stringResource(R.string.dictation_word_char_count, wordsCount, liveText.length),
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontWeight = FontWeight.Medium
@@ -548,6 +561,12 @@ fun DictateTab(
                     }
 
                     // Main Microphone Button Core
+                    val buttonStateDesc = stringResource(
+                        if (isRecording) R.string.dictation_state_recording else R.string.dictation_state_ready
+                    )
+                    val buttonContentDesc = stringResource(
+                        if (isRecording) R.string.dictation_action_stop_recording else R.string.dictation_action_start_recording
+                    )
                     Box(
                         modifier = Modifier
                             .size(96.dp)
@@ -561,8 +580,8 @@ fun DictateTab(
                             .pressScale()
                             .semantics {
                                 role = Role.Button
-                                stateDescription = if (isRecording) "Recording" else "Ready"
-                                contentDescription = if (isRecording) "Stop recording" else "Start recording"
+                                stateDescription = buttonStateDesc
+                                contentDescription = buttonContentDesc
                             }
                             .clickable(enabled = !isModelLoading) {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -601,11 +620,11 @@ fun DictateTab(
                         isRecording -> {
                             val min = recordDurationSec / 60
                             val sec = recordDurationSec % 60
-                            String.format(Locale.US, "Recording %02d:%02d", min, sec)
+                            stringResource(R.string.dictation_recording_timer, min, sec)
                         }
-                        isModelLoading -> "Loading model..."
-                        !hasDownloadedModel -> "Download model to dictate"
-                        else -> "Tap to dictate"
+                        isModelLoading -> stringResource(R.string.dictation_loading_model)
+                        !hasDownloadedModel -> stringResource(R.string.dictation_download_to_dictate)
+                        else -> stringResource(R.string.dictation_tap_to_dictate)
                     },
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 13.sp,
@@ -631,25 +650,25 @@ fun DictateTab(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 FilterStatusChip(
-                    label = "Punctuation",
+                    label = stringResource(R.string.chip_punctuation),
                     active = smartPunctuation,
                     activeColor = PrimaryColor,
                     onClick = { viewModel.setSmartPunctuation(!smartPunctuation) }
                 )
                 FilterStatusChip(
-                    label = "Auto-Cap",
+                    label = stringResource(R.string.chip_auto_cap),
                     active = autoCapitalization,
                     activeColor = SecondaryColor,
                     onClick = { viewModel.setAutoCapitalization(!autoCapitalization) }
                 )
                 FilterStatusChip(
-                    label = "Dictionary",
+                    label = stringResource(R.string.chip_dictionary),
                     active = applyDictionary,
                     activeColor = AccentViolet,
                     onClick = { viewModel.setApplyDictionary(!applyDictionary) }
                 )
                 FilterStatusChip(
-                    label = "Cleanup: ${cleanupMode.displayLabel()}",
+                    label = stringResource(R.string.chip_cleanup_format, cleanupMode.displayLabel()),
                     active = cleanupMode != CleanupMode.MINIMAL,
                     activeColor = Color(0xFF10B981),
                     onClick = {
@@ -789,7 +808,9 @@ fun DictateTab(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = if (vadDownloadUiState.isReady) "Installed (~0.9 MB). Silence is skipped." else "Skips empty speech frames for faster transcription.",
+                                text = stringResource(
+                                    if (vadDownloadUiState.isReady) R.string.vad_installed_summary else R.string.vad_available_summary
+                                ),
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -801,7 +822,7 @@ fun DictateTab(
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = TertiaryColor),
                                 border = BorderStroke(1.dp, TertiaryColor.copy(alpha = 0.4f))
                             ) {
-                                Text("Delete", fontSize = 11.sp)
+                                Text(stringResource(R.string.action_delete), fontSize = 11.sp)
                             }
                         } else {
                             Button(
@@ -809,7 +830,7 @@ fun DictateTab(
                                 colors = ButtonDefaults.buttonColors(containerColor = PrimaryColor),
                                 shape = RoundedCornerShape(10.dp)
                             ) {
-                                Text("Download", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.action_download), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -821,10 +842,11 @@ fun DictateTab(
     }
 }
 
+@Composable
 private fun CleanupMode.displayLabel(): String = when (this) {
-    CleanupMode.MINIMAL -> "Minimal"
-    CleanupMode.BALANCED -> "Balanced"
-    CleanupMode.AGGRESSIVE -> "Aggressive"
+    CleanupMode.MINIMAL -> stringResource(R.string.cleanup_mode_minimal)
+    CleanupMode.BALANCED -> stringResource(R.string.cleanup_mode_balanced)
+    CleanupMode.AGGRESSIVE -> stringResource(R.string.cleanup_mode_aggressive)
 }
 
 @Composable

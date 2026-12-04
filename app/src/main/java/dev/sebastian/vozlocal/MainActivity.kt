@@ -29,9 +29,9 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestPermission()
     ) { isGranted: Boolean ->
         if (isGranted) {
-            Toast.makeText(this, "Microphone access granted.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, getString(R.string.mic_permission_granted), Toast.LENGTH_SHORT).show()
         } else {
-            Toast.makeText(this, "Microphone permission is required to transcribe audio.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, getString(R.string.mic_permission_required_transcribe), Toast.LENGTH_LONG).show()
         }
     }
 
@@ -46,10 +46,12 @@ class MainActivity : ComponentActivity() {
         viewModel = ViewModelProvider(this, factory)[MainViewModel::class.java]
 
         // Handle possible incoming Shared Audio Intent
-        handleShareIntent(intent)
+        val handledAudioShare = handleShareIntent(intent)
 
-        // Request audio recording permissions if not granted
-        checkAndRequestAudioPermission()
+        // Defer microphone permission request when launched solely to transcribe shared audio
+        if (!handledAudioShare) {
+            checkAndRequestAudioPermission()
+        }
 
         setContent {
             val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
@@ -65,25 +67,31 @@ class MainActivity : ComponentActivity() {
         handleShareIntent(intent)
     }
 
-    private fun handleShareIntent(intent: Intent?) {
-        if (intent == null) return
+    private fun handleShareIntent(intent: Intent?): Boolean {
+        if (intent == null) return false
         val action = intent.action
         val type = intent.type
 
-        if (Intent.ACTION_SEND == action && type != null) {
-            if (type.startsWith("audio/")) {
-                val audioUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-                } else {
-                    @Suppress("DEPRECATION")
-                    intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
-                }
+        if (Intent.ACTION_SEND == action && type != null && type.startsWith("audio/")) {
+            val audioUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
+            }
 
-                if (audioUri != null) {
-                    viewModel.setSharedAudio(this, audioUri)
+            if (audioUri != null) {
+                runCatching {
+                    contentResolver.takePersistableUriPermission(
+                        audioUri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
                 }
+                viewModel.setSharedAudio(this, audioUri)
+                return true
             }
         }
+        return false
     }
 
     private fun checkAndRequestAudioPermission() {

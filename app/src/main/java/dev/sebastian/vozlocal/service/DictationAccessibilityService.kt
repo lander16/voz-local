@@ -842,7 +842,11 @@ class DictationAccessibilityService : AccessibilityService() {
                         Log.e(TAG, "Accessibility dictation failed", e)
                         withContext(Dispatchers.Main) {
                             if (isCurrentSession(session)) {
-                                Toast.makeText(this@DictationAccessibilityService, e.message ?: "Transcription failed. Please try again.", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(
+                                    this@DictationAccessibilityService,
+                                    e.message ?: getString(dev.sebastian.vozlocal.R.string.dictation_failed_retry),
+                                    Toast.LENGTH_SHORT
+                                ).show()
                                 stopRecordingUI()
                                 activeSession = null
                             }
@@ -945,7 +949,7 @@ class DictationAccessibilityService : AccessibilityService() {
                 copyToClipboard(processed)
                 Toast.makeText(
                     this@DictationAccessibilityService,
-                    "Dictation copied to clipboard",
+                    getString(dev.sebastian.vozlocal.R.string.dictation_copied_to_clipboard),
                     Toast.LENGTH_SHORT
                 ).show()
             }
@@ -1007,7 +1011,10 @@ class DictationAccessibilityService : AccessibilityService() {
         try {
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             if (clipboard != null) {
-                val clip = ClipData.newPlainText("VozLocal Dictation", text)
+                val clip = ClipData.newPlainText(
+                    getString(dev.sebastian.vozlocal.R.string.dictation_clipboard_label),
+                    text
+                )
                 clipboard.setPrimaryClip(clip)
             }
         } catch (e: Exception) {

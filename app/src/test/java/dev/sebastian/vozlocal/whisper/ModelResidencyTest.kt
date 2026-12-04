@@ -427,4 +427,50 @@ class ModelResidencyTest {
         assertFalse("whisper_base must NOT have been loaded", engine.isModelLoaded("whisper_base"))
         assertEquals("loadedModelIds must still contain only whisper_tiny", listOf("whisper_tiny"), loadedModelIds)
     }
+
+    @Test fun preloadModelTracksLoadingStateAndLoadedModelId() = runBlocking {
+        createDummyModelFile("whisper_tiny", 1024)
+        val warmupStarted = CompletableDeferred<Unit>()
+        val finishWarmup = CompletableDeferred<Unit>()
+
+        val engine = WhisperEngine(context) { path ->
+            object : WhisperContextAdapter {
+                override suspend fun warmup(threadCount: Int): Boolean {
+                    warmupStarted.complete(Unit)
+                    finishWarmup.await()
+                    return true
+                }
+                override suspend fun transcribeData(data: FloatArray, params: WhisperParams): String = ""
+                override suspend fun release() = Unit
+            }
+        }
+        val fakeDownloader = object : ModelDownloader(context) {
+            override fun verifiedModelFile(modelId: String): VerifiedModelFile? {
+                val f = ModelUrls.getModelFile(context, modelId)
+                return if (f.exists()) VerifiedModelFile(modelId, f, f.length(), f.lastModified()) else null
+            }
+        }
+        val repo = DictationRepository(context, whisperEngine = engine, modelDownloader = fakeDownloader)
+        repo.initializeModels()
+
+        assertFalse(repo.isModelLoading.value)
+        assertEquals(null, repo.loadedModelId.value)
+
+        val preloadJob = launch(Dispatchers.IO) {
+            assertTrue(repo.preloadModel("whisper_tiny"))
+        }
+        kotlinx.coroutines.withTimeout(5000) { warmupStarted.await() }
+        assertTrue("isModelLoading must be true while warmup/load is in flight", repo.isModelLoading.value)
+
+        finishWarmup.complete(Unit)
+        preloadJob.join()
+
+        assertFalse("isModelLoading must return to false after preload finishes", repo.isModelLoading.value)
+        assertTrue(repo.modelLoaded.value)
+        assertEquals("whisper_tiny", repo.loadedModelId.value)
+
+        assertTrue(repo.releaseIdleEnginesForMemoryPressure())
+        assertEquals(null, repo.loadedModelId.value)
+        assertFalse(repo.modelLoaded.value)
+    }
 }

@@ -2,8 +2,10 @@ package dev.sebastian.vozlocal.data.repository
 
 import android.content.Context
 import android.util.Log
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
@@ -12,7 +14,15 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -91,8 +101,11 @@ object ModelUrls {
     fun minimumValidBytes(modelId: String): Long? = MIN_VALID_BYTES[modelId]
 }
 
-open class ModelDownloader(private val context: Context) {
-    private val client = OkHttpClient.Builder().build()
+open class ModelDownloader internal constructor(
+    private val context: Context,
+    private val client: OkHttpClient
+) {
+    constructor(context: Context) : this(context, defaultHttpClient())
 
     // SHA-256 verification map: pinned checksums for model security & integrity
     internal val sha256Map: Map<String, String>
@@ -164,6 +177,24 @@ open class ModelDownloader(private val context: Context) {
         return !file.exists() || file.delete()
     }
 
+    private suspend fun <T> withCancellableCall(
+        call: Call,
+        block: suspend (Response) -> T
+    ): T = coroutineScope {
+        val watcher = launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
+                call.cancel()
+            }
+        }
+        try {
+            call.execute().use { response -> block(response) }
+        } finally {
+            watcher.cancel()
+        }
+    }
+
     private suspend fun downloadTo(
         url: String,
         outputFile: File,
@@ -177,14 +208,13 @@ open class ModelDownloader(private val context: Context) {
         try {
             outputFile.parentFile?.mkdirs()
             val request = Request.Builder().url(url).build()
-            val response = client.newCall(request).execute()
-            response.use {
+            val transferOk = withCancellableCall(client.newCall(request)) { response ->
                 if (!response.isSuccessful) {
                     Log.e(TAG, "Failed to download from $url: ${response.code}")
-                    return false
+                    return@withCancellableCall false
                 }
 
-                val body = response.body ?: return false
+                val body = response.body ?: return@withCancellableCall false
                 val contentLength = body.contentLength()
                 if (contentLength > 0) onContentLength(contentLength)
                 val inputStream: InputStream = body.byteStream()
@@ -197,13 +227,23 @@ open class ModelDownloader(private val context: Context) {
                 inputStream.use { input ->
                     FileOutputStream(partFile).use { output ->
                         while (input.read(buffer).also { bytesRead = it } != -1) {
+                            currentCoroutineContext().ensureActive()
                             output.write(buffer, 0, bytesRead)
                             totalBytesRead += bytesRead
                             if (contentLength > 0) {
-                                val progress = (totalBytesRead.toFloat() / contentLength.toFloat()).coerceIn(0.0f, 1.0f)
-                                if (progress - lastEmittedProgress >= 0.01f || progress >= 1.0f) {
-                                    lastEmittedProgress = progress
-                                    onProgress(progress)
+                                val rawFraction = (totalBytesRead.toFloat() / contentLength.toFloat()).coerceIn(0.0f, 1.0f)
+                                // Reserve 1.0f exclusively for post-verification & atomic promotion.
+                                val scaledProgress = (rawFraction * 0.95f).coerceIn(0.0f, 0.95f)
+                                if (scaledProgress - lastEmittedProgress >= 0.01f || rawFraction >= 1.0f) {
+                                    lastEmittedProgress = scaledProgress
+                                    onProgress(scaledProgress)
+                                }
+                            } else {
+                                val approxProgress = ((1f - 1f / (1f + totalBytesRead / 10_000_000f)) * 0.90f)
+                                    .coerceIn(0.01f, 0.90f)
+                                if (approxProgress - lastEmittedProgress >= 0.02f) {
+                                    lastEmittedProgress = approxProgress
+                                    onProgress(approxProgress)
                                 }
                             }
                         }
@@ -211,11 +251,17 @@ open class ModelDownloader(private val context: Context) {
                     }
                 }
 
+                currentCoroutineContext().ensureActive()
                 if (contentLength > 0 && totalBytesRead != contentLength) {
                     Log.e(TAG, "Incomplete download for ${outputFile.name} (expected=$contentLength, actual=$totalBytesRead)")
                     partFile.delete()
-                    return false
+                    return@withCancellableCall false
                 }
+                true
+            }
+            if (!transferOk) {
+                partFile.delete()
+                return false
             }
 
             if (!ModelUrls.hasValidSize(partFile, modelId)) {
@@ -230,6 +276,8 @@ open class ModelDownloader(private val context: Context) {
                 partFile.delete()
                 return false
             }
+
+            currentCoroutineContext().ensureActive()
 
             // Keep a known-good installed model untouched until the replacement
             // is fully downloaded and cryptographically verified. The repository
@@ -258,9 +306,13 @@ open class ModelDownloader(private val context: Context) {
 
             Log.i(TAG, "Downloaded ${outputFile.name} successfully to ${outputFile.absolutePath}")
             return true
-        } catch (e: Exception) {
-            Log.e(TAG, "Exception downloading to ${outputFile.absolutePath}", e)
+        } catch (e: CancellationException) {
             partFile.delete()
+            throw e
+        } catch (e: Exception) {
+            partFile.delete()
+            currentCoroutineContext().ensureActive()
+            Log.e(TAG, "Exception downloading to ${outputFile.absolutePath}", e)
             return false
         }
     }
@@ -349,6 +401,12 @@ open class ModelDownloader(private val context: Context) {
     internal fun sha256(bytes: ByteArray): String = ModelDownloader.sha256(bytes)
 
     companion object {
+        private fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .build()
+
         private val modelLocks = ConcurrentHashMap<String, Mutex>()
 
         private fun lockFor(modelId: String): Mutex =

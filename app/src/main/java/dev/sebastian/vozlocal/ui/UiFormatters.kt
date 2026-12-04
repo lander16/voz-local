@@ -117,5 +117,6 @@ fun modelDownloadStatusLabel(status: String?): String = when (status) {
 fun modelVerificationLabel(label: String?): String = when {
     label?.contains("SHA-256") == true -> stringResource(R.string.model_verified_sha256)
     label?.startsWith("Verified") == true -> stringResource(R.string.model_verified_transport)
+    label == "Pending verification" -> stringResource(R.string.model_verification_pending)
     else -> stringResource(R.string.model_unverified)
 }

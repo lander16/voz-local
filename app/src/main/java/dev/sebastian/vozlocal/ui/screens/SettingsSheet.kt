@@ -729,26 +729,27 @@ fun SettingsSheet(
                     enabled = !isExportingHistory,
                     onClick = {
                         if (historyCount == 0) {
-                            Toast.makeText(context, "No transcription history to export", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, context.getString(R.string.history_export_empty), Toast.LENGTH_SHORT).show()
                         } else {
                             isExportingHistory = true
                             scope.launch {
                                 try {
                                     val exportUri = viewModel.exportHistoryToFile(context)
                                     if (exportUri == null) {
-                                        Toast.makeText(context, "No transcription history to export", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, context.getString(R.string.history_export_empty), Toast.LENGTH_SHORT).show()
                                     } else {
+                                        val exportTitle = context.getString(R.string.history_export_subject)
                                         val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                             type = "text/markdown"
-                                            putExtra(Intent.EXTRA_SUBJECT, "VozLocal Transcription History")
+                                            putExtra(Intent.EXTRA_SUBJECT, exportTitle)
                                             putExtra(Intent.EXTRA_STREAM, exportUri)
-                                            clipData = ClipData.newRawUri("VozLocal Transcription History", exportUri)
+                                            clipData = ClipData.newRawUri(exportTitle, exportUri)
                                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                         }
-                                        context.startActivity(Intent.createChooser(shareIntent, "Export Transcription History"))
+                                        context.startActivity(Intent.createChooser(shareIntent, exportTitle))
                                     }
                                 } catch (e: Exception) {
-                                    Toast.makeText(context, e.message ?: "Failed to export transcription history", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, e.message ?: context.getString(R.string.history_export_failed), Toast.LENGTH_SHORT).show()
                                 } finally {
                                     isExportingHistory = false
                                 }
@@ -769,7 +770,11 @@ fun SettingsSheet(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (historyCount == 0) "Export transcription history" else "Export transcription history ($historyCount)",
+                        text = if (historyCount == 0) {
+                            stringResource(R.string.history_export_button)
+                        } else {
+                            stringResource(R.string.history_export_button_count, historyCount)
+                        },
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                         fontSize = 14.sp
