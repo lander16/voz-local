@@ -38,7 +38,9 @@ class TextPolishEngine {
     private val aggressiveFillerRegexCache: MutableMap<String, List<Regex>> = ConcurrentHashMap()
     private val repeatWordRegex = Regex("\\b(\\w+)(?:\\s+\\1\\b)+", RegexOption.IGNORE_CASE)
     private val aggressiveRepeatWordRegex = Regex("\\b([\\p{L}\\p{N}_+#.-]{2,})(?:\\s+\\1\\b)+", RegexOption.IGNORE_CASE)
-    private val multiSpaceRegex = Regex("\\s+")
+    private val horizontalSpaceRegex = Regex("[ \\t]+")
+    private val cleanNewlineRegex = Regex("[ \\t]*\\r?\\n[ \\t]*")
+    private val collapseNewlineRegex = Regex("\\n{3,}")
     private val capitalizeAfterSentenceRegex = Regex("([.!?¿¡\\n]\\s*)([a-zñáéíóúàâçèêëîïôùûüäöß])")
 
     private fun resolveFillers(language: String, table: Map<String, List<String>>): Pair<String, List<String>> {
@@ -110,8 +112,12 @@ class TextPolishEngine {
             }
         }
 
-        // 3. Trim repeated whitespace.
-        result = multiSpaceRegex.replace(result, " ").trim()
+        // 3. Trim repeated horizontal whitespace while preserving line/paragraph breaks.
+        result = result
+            .replace(cleanNewlineRegex, "\n")
+            .replace(collapseNewlineRegex, "\n\n")
+            .replace(horizontalSpaceRegex, " ")
+            .trim()
 
         // 4. Capitalize after sentence end or newline.
         result = capitalizeAfterSentenceRegex.replace(result) { match ->

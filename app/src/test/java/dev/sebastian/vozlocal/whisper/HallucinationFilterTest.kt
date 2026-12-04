@@ -21,8 +21,27 @@ class HallucinationFilterTest {
     }
 
     @Test
-    fun filter_strips_thanks_for_watching() {
-        assertEquals("Welcome back.", HallucinationFilter.filter("Welcome back. Thanks for watching."))
+    fun filter_preserves_legitimate_thanks_for_watching_and_gracias_por_escuchar() {
+        assertEquals(
+            "Welcome back. Thanks for watching.",
+            HallucinationFilter.filter("Welcome back. Thanks for watching.")
+        )
+        assertEquals(
+            "Gracias por escuchar.",
+            HallucinationFilter.filter("Gracias por escuchar.")
+        )
+    }
+
+    @Test
+    fun filter_preserves_double_phrase_and_collapses_three_plus_repeats() {
+        assertEquals(
+            "Muy bien, muy bien.",
+            HallucinationFilter.filter("Muy bien, muy bien.")
+        )
+        assertEquals(
+            "Ustedes como ven",
+            HallucinationFilter.filter("Ustedes como ven ustedes como ven ustedes como ven")
+        )
     }
 
     @Test

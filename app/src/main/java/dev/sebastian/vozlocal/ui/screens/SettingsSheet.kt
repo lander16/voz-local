@@ -1,5 +1,6 @@
 package dev.sebastian.vozlocal.ui.screens
 
+import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -35,15 +36,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.sebastian.vozlocal.data.model.TranscriptionHistory
 import dev.sebastian.vozlocal.R
 import dev.sebastian.vozlocal.audio.VadMode
 import dev.sebastian.vozlocal.polish.TextPolishEngine.CleanupMode
 import dev.sebastian.vozlocal.service.DictationAccessibilityService
-import dev.sebastian.vozlocal.ui.formatShortDateTime
 import dev.sebastian.vozlocal.ui.theme.*
 import dev.sebastian.vozlocal.ui.viewmodel.MainViewModel
 import dev.sebastian.vozlocal.whisper.CpuBackendMode
+import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -88,7 +88,9 @@ fun SettingsSheet(
     val launchableApps by viewModel.launchableApps.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
-    val history by viewModel.transcriptionHistory.collectAsStateWithLifecycle()
+    val historyCount by viewModel.historyCount.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    var isExportingHistory by remember { mutableStateOf(false) }
     var showSensitiveAppsDialog by remember { mutableStateOf(false) }
     var sensitiveAppsQuery by remember { mutableStateOf("") }
     var showPrivacyPolicyDialog by remember { mutableStateOf(false) }
@@ -724,17 +726,33 @@ fun SettingsSheet(
 
                 // Export Transcription History
                 OutlinedButton(
+                    enabled = !isExportingHistory,
                     onClick = {
-                        if (history.isEmpty()) {
+                        if (historyCount == 0) {
                             Toast.makeText(context, "No transcription history to export", Toast.LENGTH_SHORT).show()
                         } else {
-                            val exportText = buildTranscriptionHistoryExport(history)
-                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_SUBJECT, "VozLocal Transcription History")
-                                putExtra(Intent.EXTRA_TEXT, exportText)
+                            isExportingHistory = true
+                            scope.launch {
+                                try {
+                                    val exportUri = viewModel.exportHistoryToFile(context)
+                                    if (exportUri == null) {
+                                        Toast.makeText(context, "No transcription history to export", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/markdown"
+                                            putExtra(Intent.EXTRA_SUBJECT, "VozLocal Transcription History")
+                                            putExtra(Intent.EXTRA_STREAM, exportUri)
+                                            clipData = ClipData.newRawUri("VozLocal Transcription History", exportUri)
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        context.startActivity(Intent.createChooser(shareIntent, "Export Transcription History"))
+                                    }
+                                } catch (e: Exception) {
+                                    Toast.makeText(context, e.message ?: "Failed to export transcription history", Toast.LENGTH_SHORT).show()
+                                } finally {
+                                    isExportingHistory = false
+                                }
                             }
-                            context.startActivity(Intent.createChooser(shareIntent, "Export Transcription History"))
                         }
                     },
                     modifier = Modifier
@@ -751,7 +769,7 @@ fun SettingsSheet(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (history.isEmpty()) "Export transcription history" else "Export transcription history (${history.size})",
+                        text = if (historyCount == 0) "Export transcription history" else "Export transcription history ($historyCount)",
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                         fontSize = 14.sp
@@ -1256,27 +1274,4 @@ private fun PrivacyGuaranteeItem(
             Text(text = description, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, lineHeight = 16.sp)
         }
     }
-}
-
-private fun buildTranscriptionHistoryExport(history: List<TranscriptionHistory>): String {
-    val sb = StringBuilder()
-    sb.append("# VozLocal Transcription History\n\n")
-    sb.append("Exported on ${formatShortDateTime(System.currentTimeMillis())}\n\n")
-    sb.append("Total items: ${history.size}\n\n")
-    sb.append("---\n\n")
-    for (item in history) {
-        val date = formatShortDateTime(item.timestamp)
-        val typeLabel = if (item.type == "shared_file") "Shared File" else "Live Dictation"
-        sb.append("## $date · $typeLabel\n\n")
-        if (!item.fileName.isNullOrBlank()) {
-            sb.append("- **File:** ${item.fileName}\n")
-        }
-        sb.append("- **Model:** ${item.modelUsed}\n")
-        if (item.durationSec > 0) {
-            sb.append("- **Duration:** ${item.durationSec}s\n")
-        }
-        sb.append("\n${item.text.trim()}\n\n")
-        sb.append("---\n\n")
-    }
-    return sb.toString()
 }

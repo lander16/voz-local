@@ -125,4 +125,36 @@ class PostProcessingCleanupTest {
         val result = r.postProcessText("hola, coma, mundo", true, true, false, false)
         assertEquals("Hola, mundo", result)
     }
+
+    @Test
+    fun postProcessPreservesLineBreaksAndDeclarativeSpanishAndLanguageGatedQuestions() = runTest {
+        val r = repo()
+        r.saveLanguage("es")
+        assertEquals(
+            "Primera línea\nSegunda línea",
+            r.postProcessText("primera línea\nsegunda línea", true, true, false, false)
+        )
+        assertEquals(
+            "Cuando llegues me avisas",
+            r.postProcessText("cuando llegues me avisas", true, true, false, false)
+        )
+        assertEquals(
+            "Como te dije ayer",
+            r.postProcessText("como te dije ayer", true, true, false, false)
+        )
+        assertEquals(
+            "When you arrive let me know",
+            r.postProcessText("when you arrive let me know", true, true, false, false)
+        )
+
+        r.saveLanguage("en")
+        assertEquals(
+            "How are you?",
+            r.postProcessText("how are you", true, true, false, false)
+        )
+        assertEquals(
+            "Como estas",
+            r.postProcessText("como estas", true, true, false, false)
+        )
+    }
 }

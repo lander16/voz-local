@@ -36,10 +36,16 @@ interface ModelDao {
 
 @Dao
 interface HistoryDao {
-    @Query("SELECT * FROM transcription_history ORDER BY timestamp DESC")
+    @Query("SELECT * FROM transcription_history ORDER BY timestamp DESC, id DESC")
     fun getAllHistory(): Flow<List<TranscriptionHistory>>
 
-    @Query("SELECT * FROM transcription_history ORDER BY timestamp DESC LIMIT :limit")
+    @Query("SELECT * FROM transcription_history ORDER BY timestamp DESC, id DESC")
+    suspend fun getAllHistoryList(): List<TranscriptionHistory>
+
+    @Query("SELECT COUNT(*) FROM transcription_history")
+    fun getHistoryCount(): Flow<Int>
+
+    @Query("SELECT * FROM transcription_history ORDER BY timestamp DESC, id DESC LIMIT :limit")
     fun getHistoryPaged(limit: Int): Flow<List<TranscriptionHistory>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -48,7 +54,7 @@ interface HistoryDao {
     @Query("DELETE FROM transcription_history WHERE id = :id")
     suspend fun deleteHistoryById(id: Int)
 
-    @Query("DELETE FROM transcription_history WHERE id NOT IN (SELECT id FROM transcription_history ORDER BY timestamp DESC LIMIT :limit)")
+    @Query("DELETE FROM transcription_history WHERE id NOT IN (SELECT id FROM transcription_history ORDER BY timestamp DESC, id DESC LIMIT :limit)")
     suspend fun pruneHistoryToLimit(limit: Int): Int
 
     @Query("DELETE FROM transcription_history")
@@ -72,11 +78,14 @@ interface DictionaryDao {
 
 @Dao
 interface StatsDao {
-    @Query("SELECT * FROM dictation_stats ORDER BY timestamp DESC")
+    @Query("SELECT * FROM dictation_stats ORDER BY timestamp DESC, id DESC")
     fun getAllStats(): Flow<List<DictationStat>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertStat(stat: DictationStat)
+
+    @Query("DELETE FROM dictation_stats WHERE id NOT IN (SELECT id FROM dictation_stats ORDER BY timestamp DESC, id DESC LIMIT :limit)")
+    suspend fun pruneStatsToLimit(limit: Int): Int
 
     @Query("DELETE FROM dictation_stats")
     suspend fun clearStats()

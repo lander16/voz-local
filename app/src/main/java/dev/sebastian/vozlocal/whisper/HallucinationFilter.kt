@@ -8,9 +8,8 @@ package dev.sebastian.vozlocal.whisper
  */
 object HallucinationFilter {
     private val PATTERNS = listOf(
-        Regex("(?i)\\bgracias por (ver|mirar|escuchar|vernos|ver el vídeo)\\b"),
+        Regex("(?i)\\bgracias por (ver|vernos|ver el vídeo)\\b"),
         Regex("(?i)\\bsuscr[ií]bete\\b"),
-        Regex("(?i)\\bthanks? for (watching|listening)\\b"),
         Regex("(?i)\\blike and subscribe\\b"),
         Regex("(?i)\\[m[uú]sica\\]"),
         Regex("(?i)\\[music\\]"),
@@ -22,9 +21,10 @@ object HallucinationFilter {
     // Collapses an empty "sentence" left behind after a phrase is stripped,
     // e.g. "Hola. . Adios." -> "Hola. Adios.".
     private val PUNCT_GAP = Regex("([.!?])\\s+\\1")
-    private val MULTI_SPACE = Regex("\\s+")
-    private val REPEATED_SENTENCE = Regex("\\b([^.!?]+[.!?])\\s+\\1\\s*", RegexOption.IGNORE_CASE)
-    private val REPEATED_WORD = Regex("(?i)\\b(\\p{L}+)(?:\\s+\\1\\b){2,}")
+    private val HORIZ_SPACE = Regex("[ \\t]+")
+    private val CLEAN_NEWLINES = Regex("[ \\t]*\\r?\\n[ \\t]*")
+    private val REPEATED_SENTENCE = Regex("\\b([^.!?\\n]+[.!?])(?:\\s+\\1){2,}\\s*", RegexOption.IGNORE_CASE)
+    private val REPEATED_WORD = Regex("(?i)\\b(\\p{L}+)(?:[ \\t]+\\1\\b){2,}")
 
     fun filter(text: String): String {
         if (text.isBlank()) return text
@@ -35,9 +35,11 @@ object HallucinationFilter {
             }
         }
         // Collapse sentences, multi-word phrases, and words repeated verbatim in loops
-        result = collapseRepetition(result)
-        // Clean up the resulting double spaces
-        result = result.replace(MULTI_SPACE, " ").trim()
+        result = result.split('\n').joinToString("\n") { line ->
+            collapseRepetition(line).replace(HORIZ_SPACE, " ").trim()
+        }
+        // Clean up the resulting whitespace while preserving line breaks
+        result = result.replace(CLEAN_NEWLINES, "\n").trim()
         // Clean up empty-sentence punctuation gaps left by the removals
         while (PUNCT_GAP.containsMatchIn(result)) {
             result = result.replace(PUNCT_GAP, "$1")
@@ -74,15 +76,15 @@ object HallucinationFilter {
     }
 
     private fun collapseRepeatedPhrasesPass(text: String): String {
-        val tokens = text.split(MULTI_SPACE).filter { it.isNotEmpty() }
-        if (tokens.size < 4) return text
+        val tokens = text.split(HORIZ_SPACE).filter { it.isNotEmpty() }
+        if (tokens.size < 6) return text
 
         val resultTokens = mutableListOf<String>()
         var i = 0
         while (i < tokens.size) {
             var matchedLen = 0
             var matchedReps = 0
-            val maxPhraseLen = minOf(10, (tokens.size - i) / 2)
+            val maxPhraseLen = minOf(10, (tokens.size - i) / 3)
             for (len in 2..maxPhraseLen) {
                 val phrase = tokens.subList(i, i + len)
                 var reps = 1
@@ -97,14 +99,14 @@ object HallucinationFilter {
                         break
                     }
                 }
-                if (reps >= 2) {
+                if (reps >= 3) {
                     matchedLen = len
                     matchedReps = reps
                     break
                 }
             }
 
-            if (matchedLen > 0 && matchedReps >= 2) {
+            if (matchedLen > 0 && matchedReps >= 3) {
                 resultTokens.addAll(tokens.subList(i, i + matchedLen))
                 i += matchedLen * matchedReps
             } else {

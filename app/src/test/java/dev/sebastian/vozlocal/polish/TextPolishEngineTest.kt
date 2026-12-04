@@ -145,4 +145,16 @@ class TextPolishEngineTest {
             engine.polish("nos vemos el martes, perdón, miércoles", "es", CleanupMode.MINIMAL)
         )
     }
+
+    @Test
+    fun polish_preservesLineBreaksAndParagraphs() = runTest {
+        assertEquals(
+            "Primera línea\nSegunda línea.",
+            engine.polish("primera línea\nsegunda línea", "es", CleanupMode.BALANCED)
+        )
+        assertEquals(
+            "First paragraph.\n\nSecond paragraph.",
+            engine.polish("first paragraph.\n\n\nsecond paragraph", "en", CleanupMode.MINIMAL)
+        )
+    }
 }

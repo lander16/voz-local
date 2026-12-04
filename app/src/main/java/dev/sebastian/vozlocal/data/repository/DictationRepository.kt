@@ -265,6 +265,7 @@ class DictationRepository(
         } }
     }
     val allHistory: Flow<List<TranscriptionHistory>> = historyDao.getAllHistory()
+    val historyCount: Flow<Int> = historyDao.getHistoryCount()
     val allWords: Flow<List<DictionaryWord>> = dictionaryDao.getAllWords()
     val allStats: Flow<List<DictationStat>> = statsDao.getAllStats()
 
@@ -660,6 +661,10 @@ class DictationRepository(
                 }
             }
         }
+    }
+
+    suspend fun getAllHistoryForExport(): List<TranscriptionHistory> = withContext(Dispatchers.IO) {
+        historyDao.getAllHistoryList()
     }
 
     suspend fun pruneHistory(limit: Int) = withContext(Dispatchers.IO) {
@@ -1335,8 +1340,13 @@ class DictationRepository(
     // History Operations
     suspend fun insertHistory(history: TranscriptionHistory) = withContext(Dispatchers.IO) {
         if (!getSaveHistory()) return@withContext
-        historyDao.insertHistory(history)
-        pruneHistory(getHistoryLimit())
+        val limit = getHistoryLimit()
+        database.withTransaction {
+            historyDao.insertHistory(history)
+            if (limit > 0) {
+                historyDao.pruneHistoryToLimit(limit)
+            }
+        }
     }
 
     suspend fun deleteHistoryById(id: Int) = withContext(Dispatchers.IO) {
@@ -1349,7 +1359,10 @@ class DictationRepository(
 
     // Stats Operations
     suspend fun insertStat(stat: DictationStat) = withContext(Dispatchers.IO) {
-        statsDao.insertStat(stat)
+        database.withTransaction {
+            statsDao.insertStat(stat)
+            statsDao.pruneStatsToLimit(MAX_STATS_ROWS)
+        }
     }
 
     suspend fun clearStats() = withContext(Dispatchers.IO) {
@@ -1388,8 +1401,12 @@ class DictationRepository(
     ): String = withContext(Dispatchers.Default) {
         var result = text
 
-        // 1. Clean extra spaces
-        result = result.replace(REGEX_SPACES, " ").trim()
+        // 1. Clean extra horizontal spaces while preserving line/paragraph breaks
+        result = result
+            .replace(REGEX_CLEAN_NEWLINES, "\n")
+            .replace(REGEX_COLLAPSE_NEWLINES, "\n\n")
+            .replace(REGEX_SPACES, " ")
+            .trim()
 
         // 2. Dictionary Replacements & Misheard Vocabulary Biasing
         if (applyDict) {
@@ -1416,7 +1433,11 @@ class DictationRepository(
             result = result.replace(REGEX_DUP_PERIODS_EXACT2, ".")
             result = result.replace(REGEX_DUP_PERIODS_4PLUS, "...")
 
-            // 3.5. Grammatical Intent & Question Detection (Spanish + English)
+            // 3.5. Grammatical Intent & Question Detection (gated by active language)
+            val langTokens = getLanguage().split(',').map { it.trim().lowercase(Locale.ROOT) }.filter { it.isNotEmpty() }
+            val allowSpanishQuestions = langTokens.isEmpty() || "auto" in langTokens || "es" in langTokens
+            val allowEnglishQuestions = langTokens.isEmpty() || "auto" in langTokens || "en" in langTokens
+
             val lines = result.split("\n")
             val processedLines = lines.map { line ->
                 val rawSentences = line.split(REGEX_SENTENCE_SPLIT).toMutableList()
@@ -1435,10 +1456,16 @@ class DictationRepository(
                     }
 
                     // Check Spanish Question Intent
-                    val isSpanishQuestion = REGEX_ES_QUESTION_START.containsMatchIn(sentence) || REGEX_ES_QUESTION_END.containsMatchIn(sentence)
+                    val isSpanishQuestion = allowSpanishQuestions && (
+                        REGEX_ES_QUESTION_START.containsMatchIn(sentence) ||
+                            REGEX_ES_QUESTION_END.containsMatchIn(sentence)
+                        )
 
                     // Check English Question Intent
-                    val isEnglishQuestion = REGEX_EN_QUESTION_START.containsMatchIn(sentence) || REGEX_EN_QUESTION_END.containsMatchIn(sentence)
+                    val isEnglishQuestion = allowEnglishQuestions && (
+                        REGEX_EN_QUESTION_START.containsMatchIn(sentence) ||
+                            REGEX_EN_QUESTION_END.containsMatchIn(sentence)
+                        )
 
                     if (isSpanishQuestion || isEnglishQuestion) {
                         var formatted = sentence.removeSuffix(".")
@@ -1536,7 +1563,8 @@ class DictationRepository(
     }
 
     companion object {
-        private val REGEX_SPACES = Regex("\\s+")
+        internal const val MAX_STATS_ROWS = 5_000
+        private val REGEX_SPACES = Regex("[ \\t]+")
 
         internal const val TOKEN_OPEN_QUOTE = "\uE000"
         internal const val TOKEN_CLOSE_QUOTE = "\uE001"
@@ -1563,9 +1591,9 @@ class DictationRepository(
         private val REGEX_DUP_PERIODS_4PLUS = Regex("\\.{4,}")
         private val REGEX_SENTENCE_SPLIT = Regex("(?<=[.!?])\\s+")
 
-        private val REGEX_ES_QUESTION_START = Regex("(?i)^\\s*([¿]|qu[eé]|cu[aá]l|cu[aá]les|qui[eé]n|qui[eé]nes|d[oó]nde|cu[aá]ndo|por\\s*qu[eé]|c[oó]mo|cu[aá]nto|cu[aá]ntos|cu[aá]nta|cu[aá]ntas|sabes|sabes\\s+si|ser[aá]|te\\s+parece|puedes|podr[ií]as|quieres|tienes|crees|te\\s+gustar[ií]a)\\b")
+        private val REGEX_ES_QUESTION_START = Regex("(?i)^\\s*(?:¿|qu[eé]\\s+(?:tal|hora|horas|pasa|pas[oó]|haces|hacemos|dices|crees|piensas|es|son|fue|fueron|quieres|necesitas|te\\s+parece)|cu[aá]l(?:es)?|qui[eé]n(?:es)?|d[oó]nde|por\\s+qu[eé]|c[oó]mo\\s+(?:est[aá]s?|est[aá]n|te\\s+llamas|se\\s+llama|va|van|fue|funciona|se\\s+hace)|cu[aá]nt[oa]s?|sabes\\s+si|ser[aá]\\s+que|te\\s+parece|podr[ií]as|te\\s+gustar[ií]a)\\b")
         private val REGEX_ES_QUESTION_END = Regex("(?i)\\b(verdad|cierto|no\\s+crees|o\\s+no)\\s*[.]?$")
-        private val REGEX_EN_QUESTION_START = Regex("(?i)^\\s*(what|why|where|when|who|whom|whose|which|how|is|are|was|were|do|does|did|can|could|would|should|will|shall|have|has|had|am|isnt|arent|wasnt|werent|dont|doesnt|didnt|cant|couldnt|wouldnt|shouldnt|wont)\\s+(you|i|we|it|he|she|they|this|that|there)\\b")
+        private val REGEX_EN_QUESTION_START = Regex("(?i)^\\s*(?:(?:what|why|where|when|who|whom|whose|which|how)\\s+(?:do|does|did|is|are|was|were|can|could|will|would|shall|should|have|has|had|am)|(?:is|are|was|were|do|does|did|can|could|would|should|will|shall|have|has|had|am)\\s+(?:you|i|we|it|he|she|they|this|that|there))\\b")
         private val REGEX_EN_QUESTION_END = Regex("(?i)\\b(right|correct|is\\s+it|don't\\s+you|don't\\s+you\\s+think)\\s*[.]?$")
         private val REGEX_AUTO_CAPITALIZE = Regex("([.!?¿¡\\n\"(]\\s*)([a-zñáéíóúüàâçèêëîïôùûäöß])")
 

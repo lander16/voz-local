@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
+import androidx.core.content.FileProvider
 import dev.sebastian.vozlocal.BuildConfig
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -19,12 +20,14 @@ import dev.sebastian.vozlocal.data.repository.SensitiveApp
 import dev.sebastian.vozlocal.data.repository.VadDownloadStatus
 import dev.sebastian.vozlocal.polish.TextPolishEngine
 import dev.sebastian.vozlocal.polish.TextPolishEngine.CleanupMode
+import dev.sebastian.vozlocal.ui.formatShortDateTime
 import dev.sebastian.vozlocal.whisper.CpuBackendManager
 import dev.sebastian.vozlocal.whisper.CpuBackendMode
 import dev.sebastian.vozlocal.moonshine.MoonshineModels
 import dev.sebastian.vozlocal.fastconformer.FastConformerModels
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import java.io.File
 import java.util.ArrayList
 import java.util.Locale
 import kotlin.math.log10
@@ -121,6 +124,9 @@ class MainViewModel(
 
     val transcriptionHistory: StateFlow<List<TranscriptionHistory>> = repository.pagedHistory()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val historyCount: StateFlow<Int> = repository.historyCount
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val dictionaryWords: StateFlow<List<DictionaryWord>> = repository.allWords
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -933,6 +939,22 @@ class MainViewModel(
         _currentLiveTranscription.value = ""
     }
 
+    suspend fun exportHistoryToFile(context: Context): Uri? = withContext(Dispatchers.IO) {
+        val history = repository.getAllHistoryForExport()
+        if (history.isEmpty()) return@withContext null
+        val nowMs = System.currentTimeMillis()
+        val exportText = buildTranscriptionHistoryExport(history, nowMs)
+        val exportsDir = File(context.cacheDir, "exports").apply { mkdirs() }
+        // Prune stale export files older than 24 hours so cache stays bounded
+        val cutoffMs = nowMs - 86_400_000L
+        exportsDir.listFiles()?.forEach { stale ->
+            if (stale.isFile && stale.lastModified() < cutoffMs) stale.delete()
+        }
+        val exportFile = File(exportsDir, "vozlocal-history-$nowMs.md")
+        exportFile.writeText(exportText, Charsets.UTF_8)
+        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", exportFile)
+    }
+
     private fun formatFileSize(bytes: Long): String {
         if (bytes <= 0) return "0 B"
         val units = arrayOf("B", "KB", "MB", "GB")
@@ -988,4 +1010,30 @@ class MainViewModel(
         }
         super.onCleared()
     }
+}
+
+internal fun buildTranscriptionHistoryExport(
+    history: List<TranscriptionHistory>,
+    nowMs: Long = System.currentTimeMillis()
+): String {
+    val sb = StringBuilder()
+    sb.append("# VozLocal Transcription History\n\n")
+    sb.append("Exported on ${formatShortDateTime(nowMs)}\n\n")
+    sb.append("Total items: ${history.size}\n\n")
+    sb.append("---\n\n")
+    for (item in history) {
+        val date = formatShortDateTime(item.timestamp)
+        val typeLabel = if (item.type == "shared_file") "Shared File" else "Live Dictation"
+        sb.append("## $date · $typeLabel\n\n")
+        if (!item.fileName.isNullOrBlank()) {
+            sb.append("- **File:** ${item.fileName}\n")
+        }
+        sb.append("- **Model:** ${item.modelUsed}\n")
+        if (item.durationSec > 0) {
+            sb.append("- **Duration:** ${item.durationSec}s\n")
+        }
+        sb.append("\n${item.text.trim()}\n\n")
+        sb.append("---\n\n")
+    }
+    return sb.toString()
 }
