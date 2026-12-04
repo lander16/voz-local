@@ -41,6 +41,9 @@ import dev.sebastian.vozlocal.VozLocalApp
 import dev.sebastian.vozlocal.BuildConfig
 import dev.sebastian.vozlocal.data.repository.DictationRepository
 import dev.sebastian.vozlocal.data.model.DictationModel
+import dev.sebastian.vozlocal.data.model.DictationStat
+import dev.sebastian.vozlocal.data.model.TranscriptionHistory
+import dev.sebastian.vozlocal.polish.TextPolishEngine
 import dev.sebastian.vozlocal.moonshine.MoonshineModels
 import dev.sebastian.vozlocal.fastconformer.FastConformerModels
 import dev.sebastian.vozlocal.performance.StopToTextTrace
@@ -53,6 +56,7 @@ import kotlin.math.max
 import kotlin.time.Duration.Companion.seconds
 
 private const val TAG = "DictationService"
+private val REGEX_WORD_SPLIT = Regex("\\s+")
 
 private data class AccessibilityDictationSession(
     val id: Long,
@@ -62,6 +66,8 @@ private data class AccessibilityDictationSession(
     val useAiPolisher: Boolean,
     val smartPunctuation: Boolean,
     val autoCapitalize: Boolean,
+    val applyDictionary: Boolean,
+    val cleanupMode: TextPolishEngine.CleanupMode,
     var stopToTextTrace: StopToTextTrace? = null,
 )
 
@@ -683,6 +689,8 @@ class DictationAccessibilityService : AccessibilityService() {
                 useAiPolisher = repository.getUseAiPolisher(),
                 smartPunctuation = repository.getSmartPunctuation(),
                 autoCapitalize = repository.getAutoCapitalization(),
+                applyDictionary = repository.getApplyDictionary(),
+                cleanupMode = repository.getCleanupMode(),
             )
             activeSession = session
             isRecording = true
@@ -815,10 +823,11 @@ class DictationAccessibilityService : AccessibilityService() {
                         val rawText = repository.transcribeAudio(samples, modelId, trace)
                         trace?.point("transcript_available")
                         if (!isCurrentSession(session)) return@launch
+                        val audioDurationSec = (samples.size / 16_000).coerceAtLeast(1)
                         withContext(Dispatchers.Main) {
                             if (!isCurrentSession(session)) return@withContext
                             if (rawText.isNotEmpty()) {
-                                traceOutcome = processAndPaste(session, rawText, selected.name, selected.id, trace)
+                                traceOutcome = processAndPaste(session, rawText, selected.name, selected.id, audioDurationSec, trace)
                             } else {
                                 stopRecordingUI()
                                 activeSession = null
@@ -885,19 +894,20 @@ class DictationAccessibilityService : AccessibilityService() {
         rawText: String,
         modelName: String,
         modelId: String,
+        audioDurationSec: Int,
         trace: StopToTextTrace?,
     ): String {
         if (!isCurrentSession(session)) return "stale_session"
-        val durationSec = ((System.currentTimeMillis() - session.startedAtMs) / 1000).toInt().coerceAtLeast(1)
 
         val postProcess = trace?.begin("text_postprocess")
         val processed = try {
-            repository.postProcessText(
-                text = rawText,
+            postProcessOverlayText(
+                rawText = rawText,
                 smartPunctuation = session.smartPunctuation,
                 autoCapitalize = session.autoCapitalize,
-                applyDict = true,
+                applyDictionary = session.applyDictionary,
                 useAiPolisher = session.useAiPolisher,
+                cleanupMode = session.cleanupMode,
                 modelId = modelId
             )
         } finally {
@@ -939,18 +949,58 @@ class DictationAccessibilityService : AccessibilityService() {
                     Toast.LENGTH_SHORT
                 ).show()
             }
-            repository.insertHistory(
-                dev.sebastian.vozlocal.data.model.TranscriptionHistory(
-                    text = processed,
-                    durationSec = durationSec,
-                    modelUsed = modelName,
-                    type = "dictation"
-                )
+            persistOverlayResult(
+                processedText = processed,
+                audioDurationSec = audioDurationSec,
+                modelName = modelName
             )
             stopRecordingUI()
             activeSession = null
             if (pasted) "overlay_action_accepted" else "clipboard_fallback"
         }
+    }
+
+    internal suspend fun postProcessOverlayText(
+        rawText: String,
+        smartPunctuation: Boolean,
+        autoCapitalize: Boolean,
+        applyDictionary: Boolean,
+        useAiPolisher: Boolean,
+        cleanupMode: TextPolishEngine.CleanupMode,
+        modelId: String,
+    ): String = repository.postProcessText(
+        text = rawText,
+        smartPunctuation = smartPunctuation,
+        autoCapitalize = autoCapitalize,
+        applyDict = applyDictionary,
+        useAiPolisher = useAiPolisher,
+        cleanupMode = cleanupMode,
+        modelId = modelId
+    )
+
+    internal suspend fun persistOverlayResult(
+        processedText: String,
+        audioDurationSec: Int,
+        modelName: String,
+    ) {
+        val calcDuration = audioDurationSec.coerceAtLeast(1)
+        val wordCount = processedText.split(REGEX_WORD_SPLIT).count { it.isNotBlank() }
+        val wpm = wordCount.toFloat() / (calcDuration.toFloat() / 60f)
+        repository.insertStat(
+            DictationStat(
+                wordCount = wordCount,
+                durationSec = calcDuration,
+                wpm = wpm
+            )
+        )
+        repository.insertHistory(
+            TranscriptionHistory(
+                text = processedText,
+                durationSec = calcDuration,
+                modelUsed = modelName,
+                type = "dictation"
+            )
+        )
     }
 
     private fun copyToClipboard(text: String) {
@@ -985,6 +1035,8 @@ class DictationAccessibilityService : AccessibilityService() {
                 isShowingHintText = isHintShowing,
                 selectionStart = targetNode.textSelectionStart,
                 selectionEnd = targetNode.textSelectionEnd,
+                packageName = recordingTarget.packageName,
+                stableId = recordingTarget.stableId,
             )
             val newText = AccessibilityTargetPolicy.computeInsertionText(
                 rawText = rawText,

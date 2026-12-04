@@ -6,7 +6,12 @@ import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.widget.FrameLayout
+import dev.sebastian.vozlocal.data.model.DictionaryWord
+import dev.sebastian.vozlocal.data.repository.DictationRepository
+import dev.sebastian.vozlocal.polish.TextPolishEngine.CleanupMode
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -136,5 +141,62 @@ class OverlayServiceLifecycleTest {
         assertEquals(View.GONE, overlay.visibility)
         assertTrue(timer.isCancelled)
         assertTrue(processing.isCancelled)
+    }
+
+    @Test fun overlayPostProcessAndPersistRespectSettingsAndRecordSampleDurationStats() = runBlocking {
+        val service = Robolectric.buildService(DictationAccessibilityService::class.java).get()
+        val repository = DictationRepository(service.applicationContext)
+        repository.clearHistory()
+        repository.clearStats()
+        repository.saveLanguage("en")
+        repository.insertWord(DictionaryWord(word = "BAR", replacement = "foo"))
+        set(service, "repository", repository)
+
+        // With applyDictionary = false and CleanupMode.MINIMAL, neither dictionary replacement nor filler removal runs
+        val processedMinimalNoDict = service.postProcessOverlayText(
+            rawText = "um foo hello",
+            smartPunctuation = true,
+            autoCapitalize = true,
+            applyDictionary = false,
+            useAiPolisher = true,
+            cleanupMode = CleanupMode.MINIMAL,
+            modelId = "whisper_small"
+        )
+        assertEquals("Um foo hello.", processedMinimalNoDict)
+
+        // With applyDictionary = true and CleanupMode.BALANCED, both dictionary replacement and filler removal apply
+        val processedBalancedWithDict = service.postProcessOverlayText(
+            rawText = "um foo hello",
+            smartPunctuation = true,
+            autoCapitalize = true,
+            applyDictionary = true,
+            useAiPolisher = true,
+            cleanupMode = CleanupMode.BALANCED,
+            modelId = "whisper_small"
+        )
+        assertEquals("BAR hello.", processedBalancedWithDict)
+
+        // Sample-based audio duration (3s for 48,000 samples @ 16kHz) records both history and dictation stats
+        val sampleDurationSec = (48_000 / 16_000).coerceAtLeast(1)
+        service.persistOverlayResult(
+            processedText = "One two three four five six.",
+            audioDurationSec = sampleDurationSec,
+            modelName = "Whisper Small"
+        )
+
+        val history = repository.getAllHistoryForExport()
+        assertEquals(1, history.size)
+        assertEquals(3, history.single().durationSec)
+        assertEquals("One two three four five six.", history.single().text)
+
+        val stats = repository.allStats.first()
+        assertEquals(1, stats.size)
+        assertEquals(6, stats.single().wordCount)
+        assertEquals(3, stats.single().durationSec)
+        assertEquals(120f, stats.single().wpm, 0.01f)
+
+        repository.clearHistory()
+        repository.clearStats()
+        repository.getWordsList().forEach { repository.deleteWordById(it.id) }
     }
 }

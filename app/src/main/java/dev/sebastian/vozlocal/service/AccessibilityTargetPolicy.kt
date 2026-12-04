@@ -37,29 +37,13 @@ object AccessibilityTargetPolicy {
             hasStableIdentity(recordingTarget) &&
             recordingTarget.stableId == currentTarget.stableId
 
-    val COMMON_PLACEHOLDERS = setOf(
-        "ask google",
-        "search",
-        "search...",
-        "search google",
-        "search google or type url",
-        "search or type url",
-        "search or type web address",
-        "search or enter address",
-        "type a message",
-        "type a message...",
-        "send a message",
-        "write a message",
-        "message",
-        "mensaje",
-        "buscar",
-        "buscar...",
-        "buscar en google",
-        "pregúntale a google",
-        "escribe un mensaje",
-        "escribe un mensaje...",
-        "enviar un mensaje",
-        "enviar un mensaje..."
+    /**
+     * Metadata-free placeholder prompts are scoped strictly to observed (packageName, stableId)
+     * controls that render hint text directly into AccessibilityNodeInfo.text without setting
+     * hintText, contentDescription, or isShowingHintText.
+     */
+    val TRUSTED_FALLBACK_PLACEHOLDER_FIELDS: Map<Pair<String, String>, Set<String>> = mapOf(
+        ("com.whatsapp" to "view:com.whatsapp:id/entry") to setOf("message", "mensaje"),
     )
 
     fun isPlaceholderText(
@@ -69,6 +53,8 @@ object AccessibilityTargetPolicy {
         isShowingHintText: Boolean = false,
         selectionStart: Int = -1,
         selectionEnd: Int = -1,
+        packageName: String? = null,
+        stableId: String? = null,
     ): Boolean {
         if (text.isBlank()) return true
         if (isShowingHintText) return true
@@ -79,14 +65,19 @@ object AccessibilityTargetPolicy {
         if (hasCursorBeyondStart) return false
 
         val trimmed = text.trim()
-        if (!hintText.isNullOrBlank() && trimmed.equals(hintText.trim(), ignoreCase = true)) {
+        val normalized = trimmed.lowercase(Locale.ROOT)
+        if (!hintText.isNullOrBlank() && normalized == hintText.trim().lowercase(Locale.ROOT)) {
             return true
         }
-        if (!contentDescription.isNullOrBlank() && trimmed.equals(contentDescription.trim(), ignoreCase = true)) {
+        if (!contentDescription.isNullOrBlank() && normalized == contentDescription.trim().lowercase(Locale.ROOT)) {
             return true
         }
 
-        return trimmed.lowercase() in COMMON_PLACEHOLDERS
+        if (packageName.isNullOrBlank() || stableId.isNullOrBlank()) {
+            return false
+        }
+        val allowedPrompts = TRUSTED_FALLBACK_PLACEHOLDER_FIELDS[packageName to stableId] ?: return false
+        return normalized in allowedPrompts
     }
 
     private val COMMON_LOWERCASE_WORDS: Map<String, Set<String>> = mapOf(

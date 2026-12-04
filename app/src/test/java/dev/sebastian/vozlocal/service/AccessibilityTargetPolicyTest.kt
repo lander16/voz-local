@@ -95,6 +95,8 @@ class AccessibilityTargetPolicyTest {
                 contentDescription = null,
                 selectionStart = 0,
                 selectionEnd = 0,
+                packageName = "com.whatsapp",
+                stableId = "view:com.whatsapp:id/entry",
             )
         )
         assertTrue(
@@ -104,13 +106,34 @@ class AccessibilityTargetPolicyTest {
                 contentDescription = null,
                 selectionStart = 0,
                 selectionEnd = 0,
+                packageName = "com.whatsapp",
+                stableId = "view:com.whatsapp:id/entry",
             )
         )
+        // Unknown controls must NOT fall back to treating common words as placeholders
+        for (word in listOf("Message", "Mensaje", "Search", "Buscar", "Type a message")) {
+            assertFalse(
+                "Expected '$word' without metadata in unknown field to be preserved as user text",
+                AccessibilityTargetPolicy.isPlaceholderText(
+                    text = word,
+                    hintText = null,
+                    contentDescription = null,
+                    selectionStart = 0,
+                    selectionEnd = 0,
+                    packageName = "com.example.notes",
+                    stableId = "view:com.example.notes:id/body",
+                )
+            )
+        }
+        // Matching framework metadata still classifies placeholders in other apps
         assertTrue(
             AccessibilityTargetPolicy.isPlaceholderText(
                 text = "Type a message",
+                hintText = "Type a message",
                 selectionStart = 0,
                 selectionEnd = 0,
+                packageName = "com.example.chat",
+                stableId = "view:com.example.chat:id/composer",
             )
         )
         assertTrue(
